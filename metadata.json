@@ -1,0 +1,6 @@
+{
+  "name": "Smart Hisab BD",
+  "description": "স্মার্ট শপ ম্যানেজমেন্ট ও হিসাবরক্ষণ অ্যাপ — লগইন, শপ প্রোফাইল, কাস্টমার ও ক্লাউড-সিঙ্ক ডেটাবেস সহ।",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
