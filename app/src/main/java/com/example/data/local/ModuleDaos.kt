@@ -75,8 +75,11 @@ interface SupplierDao {
 
 @Dao
 interface SalesDao {
-    @Query("SELECT * FROM sales WHERE shop_id = :shopId ORDER BY created_at DESC LIMIT 200")
+    @Query("SELECT * FROM sales WHERE shop_id = :shopId ORDER BY created_at DESC")
     fun observeSales(shopId: String): Flow<List<SaleEntity>>
+
+    @Query("SELECT * FROM sales WHERE shop_id = :shopId AND sale_date LIKE :yearMonthPrefix || '%' ORDER BY sale_date DESC, created_at DESC")
+    suspend fun getSalesByMonthPrefix(shopId: String, yearMonthPrefix: String): List<SaleEntity>
 
     @Query("SELECT * FROM sales WHERE shop_id = :shopId ORDER BY created_at DESC")
     suspend fun getAllSalesOnce(shopId: String): List<SaleEntity>
@@ -126,8 +129,11 @@ interface SalesDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertPayment(payment: PaymentEntity)
 
-    @Query("SELECT * FROM payments WHERE shop_id = :shopId ORDER BY created_at DESC LIMIT 200")
+    @Query("SELECT * FROM payments WHERE shop_id = :shopId ORDER BY created_at DESC")
     fun observePayments(shopId: String): Flow<List<PaymentEntity>>
+
+    @Query("SELECT * FROM payments WHERE shop_id = :shopId ORDER BY created_at DESC")
+    suspend fun getAllPaymentsOnce(shopId: String): List<PaymentEntity>
 
     @Query("SELECT * FROM payments WHERE shop_id = :shopId AND customer_id = :customerId ORDER BY created_at DESC")
     fun observePaymentsForCustomer(shopId: String, customerId: String): Flow<List<PaymentEntity>>
@@ -162,19 +168,25 @@ interface SalesDao {
 
 @Dao
 interface FinanceDao {
-    @Query("SELECT * FROM expenses WHERE shop_id = :shopId ORDER BY created_at DESC LIMIT 200")
+    @Query("SELECT * FROM expenses WHERE shop_id = :shopId ORDER BY expense_date DESC, created_at DESC")
     fun observeExpenses(shopId: String): Flow<List<ExpenseEntity>>
 
-    @Query("SELECT * FROM expenses WHERE shop_id = :shopId ORDER BY created_at DESC")
+    @Query("SELECT * FROM expenses WHERE shop_id = :shopId AND expense_date LIKE :yearMonthPrefix || '%' ORDER BY expense_date DESC, created_at DESC")
+    suspend fun getExpensesByMonthPrefix(shopId: String, yearMonthPrefix: String): List<ExpenseEntity>
+
+    @Query("SELECT * FROM expenses WHERE shop_id = :shopId ORDER BY expense_date DESC, created_at DESC")
     suspend fun getAllExpensesOnce(shopId: String): List<ExpenseEntity>
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertExpense(expense: ExpenseEntity)
 
-    @Query("SELECT * FROM incomes WHERE shop_id = :shopId ORDER BY created_at DESC LIMIT 200")
+    @Query("SELECT * FROM incomes WHERE shop_id = :shopId ORDER BY income_date DESC, created_at DESC")
     fun observeIncomes(shopId: String): Flow<List<IncomeEntity>>
 
-    @Query("SELECT * FROM incomes WHERE shop_id = :shopId ORDER BY created_at DESC")
+    @Query("SELECT * FROM incomes WHERE shop_id = :shopId AND income_date LIKE :yearMonthPrefix || '%' ORDER BY income_date DESC, created_at DESC")
+    suspend fun getIncomesByMonthPrefix(shopId: String, yearMonthPrefix: String): List<IncomeEntity>
+
+    @Query("SELECT * FROM incomes WHERE shop_id = :shopId ORDER BY income_date DESC, created_at DESC")
     suspend fun getAllIncomesOnce(shopId: String): List<IncomeEntity>
 
     @Insert(onConflict = OnConflictStrategy.ABORT)

@@ -337,22 +337,67 @@ class OperationsViewModel(
     }
 
     // Finance
-    fun addExpense(category: String, amountPaisa: Long, method: String, desc: String, photoPath: String?, onDone: (Result<Unit>) -> Unit) {
+    fun addExpense(
+        category: String,
+        amountPaisa: Long,
+        method: String,
+        desc: String,
+        photoPath: String?,
+        entryDateIso: String = DateTimeUtil.todayDateIso(),
+        onDone: (Result<Unit>) -> Unit
+    ) {
         val s = _activeShop.value ?: return
         val uid = _actorUserId.value ?: return
         viewModelScope.launch {
-            val res = financeRepo.addExpense(s.shopId, uid, category, amountPaisa, method, desc, photoPath)
+            val res = financeRepo.addExpense(s.shopId, uid, category, amountPaisa, method, desc, photoPath, entryDateIso)
             refreshProfitLoss()
             onDone(res)
         }
     }
 
-    fun addIncome(category: String, amountPaisa: Long, method: String, desc: String, onDone: (Result<Unit>) -> Unit) {
+    fun addIncome(
+        category: String,
+        amountPaisa: Long,
+        method: String,
+        desc: String,
+        entryDateIso: String = DateTimeUtil.todayDateIso(),
+        onDone: (Result<Unit>) -> Unit
+    ) {
         val s = _activeShop.value ?: return
         val uid = _actorUserId.value ?: return
         viewModelScope.launch {
-            val res = financeRepo.addIncome(s.shopId, uid, category, amountPaisa, method, desc)
+            val res = financeRepo.addIncome(s.shopId, uid, category, amountPaisa, method, desc, entryDateIso)
             refreshProfitLoss()
+            onDone(res)
+        }
+    }
+
+    fun exportMonthlyReportPdf(
+        context: Context,
+        year: Int,
+        month1Based: Int,
+        targetUri: Uri?,
+        shareAfter: Boolean,
+        onDone: (Result<Unit>) -> Unit
+    ) {
+        val s = _activeShop.value ?: return
+        viewModelScope.launch {
+            val res = runCatching {
+                val data = financeRepo.buildMonthlyReport(s, year, month1Based)
+                val prefix = DateTimeUtil.yearMonthPrefix(year, month1Based)
+                val tempFile = File(ShareHelper.getExportCacheDir(context), "Monthly_Report_$prefix.pdf")
+                withContext(Dispatchers.IO) {
+                    ReceiptPdfGenerator.generateMonthlyReportPdf(data, tempFile)
+                    if (targetUri != null) {
+                        context.contentResolver.openOutputStream(targetUri)?.use { out ->
+                            tempFile.inputStream().use { it.copyTo(out) }
+                        } ?: error("Cannot write monthly report PDF")
+                    }
+                }
+                if (shareAfter) {
+                    ShareHelper.shareFile(context, tempFile, "application/pdf", "Monthly Report $prefix")
+                }
+            }
             onDone(res)
         }
     }

@@ -33,8 +33,17 @@ interface UserDao {
     @Query("UPDATE users SET pin_hash = :pinHash, pin_salt = :pinSalt, updated_at = :updatedAt WHERE id = :userId")
     suspend fun updatePin(userId: String, pinHash: String?, pinSalt: String?, updatedAt: Long)
 
-    @Query("UPDATE users SET password_hash = :hash, password_salt = :salt, failed_attempts = 0, locked_until = 0, updated_at = :updatedAt WHERE id = :userId")
+    @Query("UPDATE users SET password_hash = :hash, password_salt = :salt, failed_attempts = 0, locked_until = 0, reset_otp_hash = NULL, reset_otp_salt = NULL, reset_otp_expires_at = 0, reset_otp_attempts = 0, updated_at = :updatedAt WHERE id = :userId")
     suspend fun updatePassword(userId: String, hash: String, salt: String, updatedAt: Long)
+
+    @Query("UPDATE users SET email = :email, updated_at = :updatedAt WHERE id = :userId")
+    suspend fun updateEmail(userId: String, email: String?, updatedAt: Long)
+
+    @Query("UPDATE users SET reset_otp_hash = :hash, reset_otp_salt = :salt, reset_otp_expires_at = :expiresAt, reset_otp_attempts = 0, updated_at = :updatedAt WHERE id = :userId")
+    suspend fun updateResetOtp(userId: String, hash: String, salt: String, expiresAt: Long, updatedAt: Long)
+
+    @Query("UPDATE users SET reset_otp_attempts = :attempts, updated_at = :updatedAt WHERE id = :userId")
+    suspend fun updateResetOtpAttempts(userId: String, attempts: Int, updatedAt: Long)
 }
 
 @Dao

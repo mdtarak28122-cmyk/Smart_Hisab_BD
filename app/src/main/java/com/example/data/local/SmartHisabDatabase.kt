@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
@@ -32,7 +34,7 @@ import androidx.room.RoomDatabase
         BackupRecordEntity::class,
         AppSettingEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class SmartHisabDatabase : RoomDatabase() {
@@ -57,6 +59,20 @@ abstract class SmartHisabDatabase : RoomDatabase() {
             "backup_records", "app_settings"
         )
 
+        /**
+         * Safe, non-destructive migration from schema v1 -> v2.
+         * Preserves all existing users, shops, customers, products, sales, payments, and receipts.
+         */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE users ADD COLUMN reset_otp_hash TEXT")
+                db.execSQL("ALTER TABLE users ADD COLUMN reset_otp_salt TEXT")
+                db.execSQL("ALTER TABLE users ADD COLUMN reset_otp_expires_at INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE users ADD COLUMN reset_otp_attempts INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE shops ADD COLUMN owner_email TEXT")
+            }
+        }
+
         @Volatile
         private var INSTANCE: SmartHisabDatabase? = null
 
@@ -66,7 +82,10 @@ abstract class SmartHisabDatabase : RoomDatabase() {
                     context.applicationContext,
                     SmartHisabDatabase::class.java,
                     DB_NAME
-                ).build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }

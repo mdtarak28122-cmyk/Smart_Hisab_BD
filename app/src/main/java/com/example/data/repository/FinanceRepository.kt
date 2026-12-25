@@ -1,6 +1,7 @@
 package com.example.data.repository
 
 import androidx.room.withTransaction
+import com.example.core.pdf.MonthlyReportData
 import com.example.core.util.DateTimeUtil
 import com.example.data.local.AccountDao
 import com.example.data.local.AccountEntity
@@ -13,6 +14,7 @@ import com.example.data.local.IncomeEntity
 import com.example.data.local.NotificationEntity
 import com.example.data.local.ProductDao
 import com.example.data.local.SalesDao
+import com.example.data.local.ShopEntity
 import com.example.data.local.SmartHisabDatabase
 import com.example.data.local.StatsAndAuditDao
 import kotlinx.coroutines.Dispatchers
@@ -54,7 +56,8 @@ class FinanceRepository(
         amountPaisa: Long,
         method: String,
         description: String,
-        receiptImagePath: String? = null
+        receiptImagePath: String? = null,
+        entryDateIso: String = DateTimeUtil.todayDateIso()
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             require(amountPaisa > 0L) { "Amount must be greater than zero" }
@@ -70,6 +73,7 @@ class FinanceRepository(
                         method = method,
                         description = description.trim().takeIf { it.isNotEmpty() },
                         receiptImagePath = receiptImagePath,
+                        expenseDate = entryDateIso.ifBlank { DateTimeUtil.todayDateIso() },
                         createdAt = now
                     )
                 )
@@ -113,7 +117,8 @@ class FinanceRepository(
         category: String,
         amountPaisa: Long,
         method: String,
-        description: String
+        description: String,
+        entryDateIso: String = DateTimeUtil.todayDateIso()
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             require(amountPaisa > 0L) { "Amount must be greater than zero" }
@@ -128,6 +133,7 @@ class FinanceRepository(
                         amountPaisa = amountPaisa,
                         method = method,
                         description = description.trim().takeIf { it.isNotEmpty() },
+                        incomeDate = entryDateIso.ifBlank { DateTimeUtil.todayDateIso() },
                         createdAt = now
                     )
                 )
@@ -252,6 +258,42 @@ class FinanceRepository(
             operatingExpensesPaisa = opEx,
             netProfitPaisa = netProfit,
             inventoryValuationPaisa = invVal
+        )
+    }
+
+    suspend fun buildMonthlyReport(
+        shop: ShopEntity,
+        year: Int,
+        month1Based: Int
+    ): MonthlyReportData = withContext(Dispatchers.IO) {
+        val prefix = DateTimeUtil.yearMonthPrefix(year, month1Based)
+        val incomes = financeDao.getIncomesByMonthPrefix(shop.shopId, prefix)
+        val expenses = financeDao.getExpensesByMonthPrefix(shop.shopId, prefix)
+        val sales = salesDao.getSalesByMonthPrefix(shop.shopId, prefix).filter { it.status == "ACTIVE" }
+        val payments = salesDao.getAllPaymentsOnce(shop.shopId).filter { p ->
+            p.paymentType == "DUE_COLLECTION" && DateTimeUtil.formatDateIso(p.createdAt).startsWith(prefix)
+        }
+
+        val totalIncome = incomes.sumOf { it.amountPaisa }
+        val totalExpense = expenses.sumOf { it.amountPaisa }
+        MonthlyReportData(
+            shopName = shop.shopName,
+            shopCode = shop.shopCode,
+            shopAddress = shop.address,
+            shopPhone = shop.primaryPhone,
+            ownerEmail = shop.ownerEmail ?: shop.email,
+            year = year,
+            month1Based = month1Based,
+            totalIncomePaisa = totalIncome,
+            totalExpensePaisa = totalExpense,
+            netIncomePaisa = totalIncome - totalExpense,
+            totalSalesPaisa = sales.sumOf { it.grandTotalPaisa },
+            salesPaidPaisa = sales.sumOf { it.paidPaisa },
+            salesDuePaisa = sales.sumOf { it.duePaisa },
+            dueCollectedPaisa = payments.sumOf { it.amountPaisa },
+            incomes = incomes,
+            expenses = expenses,
+            currencySymbol = shop.currencySymbol
         )
     }
 

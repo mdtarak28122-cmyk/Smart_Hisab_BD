@@ -65,7 +65,7 @@ class ShopRepository(
         shopDao.getShopsForUser(userId)
     }
 
-    suspend fun createShop(ownerUserId: String, form: ShopFormData): Result<ShopEntity> =
+    suspend fun createShop(ownerUserId: String, form: ShopFormData, ownerEmail: String? = null): Result<ShopEntity> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val cleanName = form.shopName.trim()
@@ -75,6 +75,7 @@ class ShopRepository(
                 val shopId = UUID.randomUUID().toString()
                 val nextNum = shopDao.countAllShops() + 1001
                 val shopCode = "SHP-$nextNum"
+                val cleanOwnerEmail = ownerEmail?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
 
                 val shop = ShopEntity(
                     shopId = shopId,
@@ -86,7 +87,8 @@ class ShopRepository(
                     primaryPhone = form.primaryPhone?.trim()?.takeIf { it.isNotEmpty() },
                     altPhone = form.altPhone?.trim()?.takeIf { it.isNotEmpty() },
                     address = form.address?.trim()?.takeIf { it.isNotEmpty() },
-                    email = form.email?.trim()?.takeIf { it.isNotEmpty() },
+                    email = form.email?.trim()?.takeIf { it.isNotEmpty() } ?: cleanOwnerEmail,
+                    ownerEmail = cleanOwnerEmail,
                     ownerPhotoPath = form.ownerPhotoPath?.takeIf { it.isNotBlank() },
                     signaturePath = form.signaturePath?.takeIf { it.isNotBlank() },
                     category = form.category,
@@ -136,13 +138,15 @@ class ShopRepository(
     suspend fun updateShop(
         actorUserId: String,
         existing: ShopEntity,
-        form: ShopFormData
+        form: ShopFormData,
+        ownerEmail: String? = null
     ): Result<ShopEntity> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanName = form.shopName.trim()
             require(cleanName.isNotEmpty()) { "Shop name is required" }
 
             val now = DateTimeUtil.nowEpochMillis()
+            val cleanOwnerEmail = ownerEmail?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: existing.ownerEmail
             val updated = existing.copy(
                 shopName = cleanName,
                 logoPath = form.logoPath,
@@ -150,7 +154,8 @@ class ShopRepository(
                 primaryPhone = form.primaryPhone?.trim()?.takeIf { it.isNotEmpty() },
                 altPhone = form.altPhone?.trim()?.takeIf { it.isNotEmpty() },
                 address = form.address?.trim()?.takeIf { it.isNotEmpty() },
-                email = form.email?.trim()?.takeIf { it.isNotEmpty() },
+                email = form.email?.trim()?.takeIf { it.isNotEmpty() } ?: cleanOwnerEmail,
+                ownerEmail = cleanOwnerEmail,
                 ownerPhotoPath = form.ownerPhotoPath,
                 signaturePath = form.signaturePath,
                 category = form.category,

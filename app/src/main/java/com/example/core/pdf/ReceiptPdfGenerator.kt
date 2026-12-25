@@ -10,7 +10,10 @@ import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import com.example.core.util.DateTimeUtil
 import com.example.core.util.MoneyUtil
+import com.example.core.util.QrCodeGenerator
 import com.example.data.local.CustomerEntity
+import com.example.data.local.ExpenseEntity
+import com.example.data.local.IncomeEntity
 import com.example.data.local.ReceiptEntity
 import org.json.JSONArray
 import org.json.JSONObject
@@ -20,8 +23,8 @@ import java.io.FileOutputStream
 enum class ReceiptFormat(val label: String, val widthPt: Int, val heightPt: Int, val isThermal: Boolean) {
     A4("A4 PDF", 595, 842, false),
     A5("A5 PDF", 420, 595, false),
-    THERMAL_80("80mm", 226, 600, true),
-    THERMAL_58("58mm", 164, 560, true)
+    THERMAL_80("80mm", 226, 680, true),
+    THERMAL_58("58mm", 164, 640, true)
 }
 
 data class StatementLine(
@@ -51,6 +54,26 @@ data class CustomerStatementData(
     val currencySymbol: String
 )
 
+data class MonthlyReportData(
+    val shopName: String,
+    val shopCode: String,
+    val shopAddress: String?,
+    val shopPhone: String?,
+    val ownerEmail: String?,
+    val year: Int,
+    val month1Based: Int,
+    val totalIncomePaisa: Long,
+    val totalExpensePaisa: Long,
+    val netIncomePaisa: Long,
+    val totalSalesPaisa: Long,
+    val salesPaidPaisa: Long,
+    val salesDuePaisa: Long,
+    val dueCollectedPaisa: Long,
+    val incomes: List<IncomeEntity>,
+    val expenses: List<ExpenseEntity>,
+    val currencySymbol: String
+)
+
 object ReceiptPdfGenerator {
 
     private val emerald = Color.rgb(11, 110, 79)
@@ -58,6 +81,7 @@ object ReceiptPdfGenerator {
     private val mutedText = Color.rgb(90, 108, 100)
     private val dividerColor = Color.rgb(213, 225, 219)
     private val softBg = Color.rgb(240, 247, 244)
+    private val errorRed = Color.rgb(179, 38, 30)
 
     fun generateReceiptPdf(
         context: Context,
@@ -72,8 +96,9 @@ object ReceiptPdfGenerator {
 
         val width = format.widthPt
         val items = payload.optJSONArray("items") ?: JSONArray()
+        val qrSizePt = if (format.isThermal) 72f else 90f
         val height = if (format.isThermal) {
-            (320 + items.length() * 28).coerceAtLeast(420)
+            (420 + items.length() * 28).coerceAtLeast(500)
         } else {
             format.heightPt
         }
@@ -83,7 +108,6 @@ object ReceiptPdfGenerator {
         val page = doc.startPage(pageInfo)
         val c = page.canvas
         val margin = if (format.isThermal) 10f else 32f
-        val contentWidth = width - margin * 2f
         var y = if (format.isThermal) 18f else 36f
 
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -139,7 +163,8 @@ object ReceiptPdfGenerator {
             c.drawText("Tel: $it", width / 2f, y + mutedPaint.textSize, mutedPaint)
             y += mutedPaint.textSize + 4f
         }
-        val docTitle = if (payload.optString("type") == "PAYMENT") {
+        val receiptType = payload.optString("type", "SALE")
+        val docTitle = if (receiptType == "PAYMENT") {
             if (isBengali) "পেমেন্ট রসিদ" else "PAYMENT RECEIPT"
         } else {
             if (isBengali) "বিক্রয় রসিদ" else "SALES RECEIPT"
@@ -155,7 +180,7 @@ object ReceiptPdfGenerator {
         // Metadata
         c.drawText("Receipt: ${receipt.receiptNumber}", margin, y, boldPaint)
         y += bodyPaint.textSize + 5f
-        c.drawText("Date: ${DateTimeUtil.formatDateTime(receipt.createdAt, isBengali)}", margin, y, mutedPaint)
+        c.drawText("Date: ${DateTimeUtil.formatDateTime(receipt.createdAt, false)}", margin, y, mutedPaint)
         y += mutedPaint.textSize + 5f
         val custName = customerJson.optString("name", if (isBengali) "ওয়াক-ইন কাস্টমার" else "Walk-in Customer")
         c.drawText("Customer: $custName", margin, y, bodyPaint)
@@ -173,11 +198,17 @@ object ReceiptPdfGenerator {
         y += 12f
 
         val currency = shopJson.optString("currencySymbol", "৳")
+        val totalForQr: Long
+        val paidForQr: Long
+        val dueForQr: Long
 
-        if (payload.optString("type") == "PAYMENT") {
+        if (receiptType == "PAYMENT") {
             val amount = payload.optLong("amountPaisa", 0L)
             val method = payload.optString("method", "CASH")
             val remDue = payload.optLong("remainingDuePaisa", 0L)
+            totalForQr = amount
+            paidForQr = amount
+            dueForQr = remDue
             drawSummaryRow(c, "Received Amount", MoneyUtil.formatBdt(amount, false, currency), margin, width - margin, y, boldPaint)
             y += 18f
             drawSummaryRow(c, "Payment Method", method, margin, width - margin, y, bodyPaint)
@@ -185,7 +216,6 @@ object ReceiptPdfGenerator {
             drawSummaryRow(c, "Remaining Due", MoneyUtil.formatBdt(remDue, false, currency), margin, width - margin, y, boldPaint)
             y += 20f
         } else {
-            // Table Header
             val bgPaint = Paint().apply { color = softBg }
             c.drawRect(margin, y - 9f, width - margin, y + 6f, bgPaint)
             c.drawText("Item", margin + 2f, y + 2f, boldPaint)
@@ -197,11 +227,11 @@ object ReceiptPdfGenerator {
             for (i in 0 until items.length()) {
                 val item = items.getJSONObject(i)
                 val name = item.optString("productName", "Item")
-                val qty = item.optLong("qtyMilli", 1000L) / 1000.0
+                val qtyMilli = item.optLong("qtyMilli", 1000L)
                 val unit = item.optString("unit", "PCS")
                 val price = item.optLong("unitPricePaisa", 0L)
                 val total = item.optLong("totalPaisa", 0L)
-                val qtyStr = if (qty % 1.0 == 0.0) qty.toInt().toString() else "%.2f".format(qty)
+                val qtyStr = MoneyUtil.formatMilliPlain(qtyMilli)
                 c.drawText("${i + 1}. ${name.take(if (format.isThermal) 18 else 34)}", margin + 2f, y, bodyPaint)
                 bodyPaint.textAlign = Paint.Align.RIGHT
                 c.drawText(MoneyUtil.formatBdt(total, false, currency), width - margin - 2f, y, bodyPaint)
@@ -225,26 +255,190 @@ object ReceiptPdfGenerator {
                 drawSummaryRow(c, "Charges", MoneyUtil.formatBdt(charges, false, currency), margin, width - margin, y, bodyPaint)
                 y += 15f
             }
-            drawSummaryRow(c, "Grand Total", MoneyUtil.formatBdt(payload.optLong("grandTotalPaisa"), false, currency), margin, width - margin, y, boldPaint)
+            totalForQr = payload.optLong("grandTotalPaisa")
+            paidForQr = payload.optLong("paidPaisa")
+            dueForQr = payload.optLong("duePaisa")
+            drawSummaryRow(c, "Grand Total", MoneyUtil.formatBdt(totalForQr, false, currency), margin, width - margin, y, boldPaint)
             y += 16f
-            drawSummaryRow(c, "Total Paid", MoneyUtil.formatBdt(payload.optLong("paidPaisa"), false, currency), margin, width - margin, y, bodyPaint)
+            drawSummaryRow(c, "Total Paid", MoneyUtil.formatBdt(paidForQr, false, currency), margin, width - margin, y, bodyPaint)
             y += 15f
-            val due = payload.optLong("duePaisa")
-            drawSummaryRow(c, "Due", MoneyUtil.formatBdt(due, false, currency), margin, width - margin, y, boldPaint.apply {
-                color = if (due > 0L) Color.rgb(179, 38, 30) else emerald
+            drawSummaryRow(c, "Due", MoneyUtil.formatBdt(dueForQr, false, currency), margin, width - margin, y, boldPaint.apply {
+                color = if (dueForQr > 0L) errorRed else emerald
             })
             boldPaint.color = darkText
-            y += 20f
+            y += 18f
         }
 
+        // Dedicated Square Verification QR Code Box inside receipt
         c.drawLine(margin, y, width - margin, y, linePaint)
-        y += 16f
+        y += 12f
+        val qrPayload = QrCodeGenerator.buildReceiptQrPayload(
+            shopCode = shopJson.optString("shopCode", ""),
+            shopName = shopJson.optString("shopName", "Smart Hisab BD"),
+            receiptNumber = receipt.receiptNumber,
+            dateIso = DateTimeUtil.formatDateIso(receipt.createdAt),
+            type = receiptType,
+            totalPaisa = totalForQr,
+            paidPaisa = paidForQr,
+            duePaisa = dueForQr,
+            status = statusText
+        )
+        val qrBitmap = QrCodeGenerator.generateSquareBitmap(qrPayload, sizePx = 320)
+        if (qrBitmap != null) {
+            val qrLeft = (width - qrSizePt) / 2f
+            val borderPaint = Paint().apply {
+                color = emerald
+                style = Paint.Style.STROKE
+                strokeWidth = 1f
+            }
+            val boxRect = RectF(qrLeft - 5f, y - 2f, qrLeft + qrSizePt + 5f, y + qrSizePt + 8f)
+            c.drawRoundRect(boxRect, 6f, 6f, Paint().apply { color = Color.WHITE })
+            c.drawRoundRect(boxRect, 6f, 6f, borderPaint)
+            c.drawBitmap(qrBitmap, null, RectF(qrLeft, y + 3f, qrLeft + qrSizePt, y + qrSizePt + 3f), null)
+            y += qrSizePt + 18f
+            mutedPaint.textAlign = Paint.Align.CENTER
+            c.drawText("Scan QR to verify • ${receipt.receiptNumber}", width / 2f, y, mutedPaint)
+            y += 14f
+        }
 
         mutedPaint.textAlign = Paint.Align.CENTER
         val footer = shopJson.optString("footerMessage", "Thank you, please visit again!")
         c.drawText(footer.take(60), width / 2f, y, mutedPaint)
         y += 12f
         c.drawText("Powered by Smart Hisab BD", width / 2f, y, mutedPaint)
+
+        doc.finishPage(page)
+        outputFile.parentFile?.mkdirs()
+        FileOutputStream(outputFile).use { doc.writeTo(it) }
+        doc.close()
+        return outputFile
+    }
+
+    fun generateMonthlyReportPdf(
+        data: MonthlyReportData,
+        outputFile: File
+    ): File {
+        val doc = PdfDocument()
+        val width = 595
+        val height = 842
+        val margin = 32f
+        val linePaint = Paint().apply { color = dividerColor; strokeWidth = 1f }
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = emerald; textSize = 18f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val boldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = darkText; textSize = 10f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = darkText; textSize = 9f }
+        val mutedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = mutedText; textSize = 8.5f }
+        val cur = data.currencySymbol
+
+        var pageNum = 1
+        var page = doc.startPage(PdfDocument.PageInfo.Builder(width, height, pageNum).create())
+        var c = page.canvas
+        var y = 40f
+
+        fun newPageIfNeeded(needed: Float = 24f) {
+            if (y + needed > height - 44f) {
+                doc.finishPage(page)
+                pageNum++
+                page = doc.startPage(PdfDocument.PageInfo.Builder(width, height, pageNum).create())
+                c = page.canvas
+                y = 40f
+            }
+        }
+
+        c.drawText(data.shopName, margin, y, titlePaint)
+        y += 16f
+        val subtitle = listOfNotNull(
+            data.shopAddress?.takeIf { it.isNotBlank() },
+            data.shopPhone?.takeIf { it.isNotBlank() },
+            data.ownerEmail?.takeIf { it.isNotBlank() }
+        ).joinToString(" • ")
+        if (subtitle.isNotBlank()) {
+            c.drawText(subtitle.take(86), margin, y, mutedPaint)
+            y += 14f
+        }
+        c.drawLine(margin, y, width - margin, y, linePaint)
+        y += 18f
+
+        val periodLabel = DateTimeUtil.monthYearLabel(data.year, data.month1Based, false)
+        c.drawText("MONTHLY INCOME & EXPENSE REPORT — $periodLabel", margin, y, boldPaint)
+        y += 14f
+        c.drawText("Generated: ${DateTimeUtil.formatDateTime(DateTimeUtil.nowEpochMillis(), false)} (Asia/Dhaka)", margin, y, mutedPaint)
+        y += 18f
+
+        // Box 1: Monthly Income & Expense Summary
+        c.drawRect(margin, y - 10f, width - margin, y + 54f, Paint().apply { color = softBg })
+        drawSummaryRow(c, "Total Income (Manual)", MoneyUtil.formatBdt(data.totalIncomePaisa, false, cur), margin + 10f, width - margin - 10f, y + 4f, boldPaint)
+        drawSummaryRow(c, "Total Expense", MoneyUtil.formatBdt(data.totalExpensePaisa, false, cur), margin + 10f, width - margin - 10f, y + 22f, boldPaint.apply { color = errorRed })
+        boldPaint.color = darkText
+        drawSummaryRow(
+            c,
+            "Net Income (Income - Expense)",
+            MoneyUtil.formatBdt(data.netIncomePaisa, false, cur),
+            margin + 10f,
+            width - margin - 10f,
+            y + 40f,
+            boldPaint.apply { color = if (data.netIncomePaisa < 0L) errorRed else emerald }
+        )
+        boldPaint.color = darkText
+        y += 72f
+
+        // Box 2: Separate Sales / Due / Collection Summary
+        c.drawText("SALES, DUE & COLLECTION SUMMARY (SEPARATE)", margin, y, boldPaint)
+        y += 14f
+        drawSummaryRow(c, "Total Sales (Active)", MoneyUtil.formatBdt(data.totalSalesPaisa, false, cur), margin, width - margin, y, bodyPaint)
+        y += 14f
+        drawSummaryRow(c, "Paid on Sales", MoneyUtil.formatBdt(data.salesPaidPaisa, false, cur), margin, width - margin, y, bodyPaint)
+        y += 14f
+        drawSummaryRow(c, "Credit / Due from Sales", MoneyUtil.formatBdt(data.salesDuePaisa, false, cur), margin, width - margin, y, bodyPaint)
+        y += 14f
+        drawSummaryRow(c, "Due Collected (Payments)", MoneyUtil.formatBdt(data.dueCollectedPaisa, false, cur), margin, width - margin, y, boldPaint)
+        y += 18f
+
+        c.drawLine(margin, y, width - margin, y, linePaint)
+        y += 18f
+
+        // Income Ledger
+        c.drawText("DAILY INCOME ENTRIES (${data.incomes.size})", margin, y, boldPaint)
+        y += 14f
+        if (data.incomes.isEmpty()) {
+            c.drawText("No income entries recorded for this month.", margin, y, mutedPaint)
+            y += 16f
+        } else {
+            data.incomes.forEach { inc ->
+                newPageIfNeeded(18f)
+                c.drawText(inc.incomeDate, margin, y, bodyPaint)
+                c.drawText("${inc.category} • ${inc.description.orEmpty()} (${inc.method})".take(48), margin + 78f, y, bodyPaint)
+                bodyPaint.textAlign = Paint.Align.RIGHT
+                c.drawText(MoneyUtil.formatBdt(inc.amountPaisa, false, cur), width - margin, y, bodyPaint)
+                bodyPaint.textAlign = Paint.Align.LEFT
+                y += 14f
+            }
+            y += 8f
+        }
+
+        // Expense Ledger
+        newPageIfNeeded(32f)
+        c.drawLine(margin, y, width - margin, y, linePaint)
+        y += 18f
+        c.drawText("DAILY EXPENSE ENTRIES (${data.expenses.size})", margin, y, boldPaint)
+        y += 14f
+        if (data.expenses.isEmpty()) {
+            c.drawText("No expense entries recorded for this month.", margin, y, mutedPaint)
+            y += 16f
+        } else {
+            data.expenses.forEach { exp ->
+                newPageIfNeeded(18f)
+                c.drawText(exp.expenseDate, margin, y, bodyPaint)
+                c.drawText("${exp.category} • ${exp.description.orEmpty()} (${exp.method})".take(48), margin + 78f, y, bodyPaint)
+                bodyPaint.textAlign = Paint.Align.RIGHT
+                c.drawText(MoneyUtil.formatBdt(exp.amountPaisa, false, cur), width - margin, y, bodyPaint)
+                bodyPaint.textAlign = Paint.Align.LEFT
+                y += 14f
+            }
+        }
 
         doc.finishPage(page)
         outputFile.parentFile?.mkdirs()

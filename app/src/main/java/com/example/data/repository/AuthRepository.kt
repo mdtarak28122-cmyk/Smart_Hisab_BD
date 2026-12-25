@@ -24,7 +24,10 @@ enum class AuthErrorReason {
     PASSWORD_MISMATCH,
     INVALID_RECOVERY_CODE,
     INVALID_PIN_FORMAT,
-    EMPTY_FIELDS
+    EMPTY_FIELDS,
+    INVALID_EMAIL,
+    EMAIL_NOT_FOUND,
+    INVALID_OR_EXPIRED_OTP
 }
 
 class AuthRepository(
@@ -230,5 +233,122 @@ class AuthRepository(
             )
         )
         AuthResult.Success(user.copy(passwordHash = hash, passwordSalt = salt, failedAttempts = 0, lockedUntil = 0L))
+    }
+
+    suspend fun requestEmailResetOtp(email: String): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanEmail = email.trim().lowercase()
+            require(cleanEmail.isNotEmpty() && cleanEmail.contains("@") && cleanEmail.contains(".")) {
+                "INVALID_EMAIL"
+            }
+            val user = userDao.findByIdentifier(cleanEmail)
+                ?: error("EMAIL_NOT_FOUND")
+            require(!user.email.isNullOrBlank()) { "EMAIL_NOT_FOUND" }
+
+            val secureRandom = java.security.SecureRandom()
+            val otp = (100000 + secureRandom.nextInt(900000)).toString()
+            val salt = SecurityUtil.generateSalt()
+            val hash = SecurityUtil.hashSecret(otp, salt)
+            val now = DateTimeUtil.nowEpochMillis()
+            val expiresAt = now + 10 * 60 * 1000L // 10 minutes
+            userDao.updateResetOtp(user.id, hash, salt, expiresAt, now)
+            auditDao.insertAuditLog(
+                AuditLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    actorUserId = user.id,
+                    action = "EMAIL_RESET_REQUEST",
+                    entityType = "USER",
+                    entityId = user.id,
+                    summary = "Password reset requested for ${user.email}",
+                    createdAt = now
+                )
+            )
+            otp
+        }
+    }
+
+    suspend fun resetPasswordWithEmailOtp(
+        email: String,
+        otp: String,
+        newPassword: String,
+        confirmPassword: String
+    ): AuthResult = withContext(Dispatchers.IO) {
+        val cleanEmail = email.trim().lowercase()
+        val cleanOtp = DateTimeUtil.normalizeDigits(otp.trim())
+        if (cleanEmail.isEmpty() || cleanOtp.isEmpty() || newPassword.isEmpty()) {
+            return@withContext AuthResult.Error(AuthErrorReason.EMPTY_FIELDS)
+        }
+        if (newPassword.length < 6) {
+            return@withContext AuthResult.Error(AuthErrorReason.SHORT_PASSWORD)
+        }
+        if (newPassword != confirmPassword) {
+            return@withContext AuthResult.Error(AuthErrorReason.PASSWORD_MISMATCH)
+        }
+        val user = userDao.findByIdentifier(cleanEmail)
+            ?: return@withContext AuthResult.Error(AuthErrorReason.EMAIL_NOT_FOUND)
+        val now = DateTimeUtil.nowEpochMillis()
+        val hash = user.resetOtpHash
+        val salt = user.resetOtpSalt
+        if (hash.isNullOrBlank() || salt.isNullOrBlank() || user.resetOtpExpiresAt < now || user.resetOtpAttempts >= MAX_FAILED_ATTEMPTS) {
+            return@withContext AuthResult.Error(AuthErrorReason.INVALID_OR_EXPIRED_OTP)
+        }
+        val ok = SecurityUtil.verifySecret(cleanOtp, salt, hash)
+        if (!ok) {
+            userDao.updateResetOtpAttempts(user.id, user.resetOtpAttempts + 1, now)
+            return@withContext AuthResult.Error(AuthErrorReason.INVALID_OR_EXPIRED_OTP)
+        }
+        val newSalt = SecurityUtil.generateSalt()
+        val newHash = SecurityUtil.hashSecret(newPassword, newSalt)
+        userDao.updatePassword(user.id, newHash, newSalt, now)
+        auditDao.insertAuditLog(
+            AuditLogEntity(
+                id = UUID.randomUUID().toString(),
+                actorUserId = user.id,
+                action = "PASSWORD_RESET_EMAIL",
+                entityType = "USER",
+                entityId = user.id,
+                summary = "Password reset via email OTP (${user.email})",
+                createdAt = now
+            )
+        )
+        AuthResult.Success(
+            user.copy(
+                passwordHash = newHash,
+                passwordSalt = newSalt,
+                resetOtpHash = null,
+                resetOtpSalt = null,
+                resetOtpExpiresAt = 0L,
+                resetOtpAttempts = 0,
+                failedAttempts = 0,
+                lockedUntil = 0L
+            )
+        )
+    }
+
+    suspend fun updateUserEmail(userId: String, newEmail: String): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val clean = newEmail.trim().lowercase()
+            require(clean.isNotEmpty() && clean.contains("@") && clean.contains(".")) {
+                "Enter a valid email address"
+            }
+            val existing = userDao.findByIdentifier(clean)
+            require(existing == null || existing.id == userId) {
+                "This email is already linked to another account"
+            }
+            val now = DateTimeUtil.nowEpochMillis()
+            userDao.updateEmail(userId, clean, now)
+            auditDao.insertAuditLog(
+                AuditLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    actorUserId = userId,
+                    action = "EMAIL_UPDATED",
+                    entityType = "USER",
+                    entityId = userId,
+                    summary = "Account email updated: $clean",
+                    createdAt = now
+                )
+            )
+            clean
+        }
     }
 }

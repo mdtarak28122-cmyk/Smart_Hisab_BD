@@ -140,7 +140,9 @@ private fun SmartHisabRoot(vm: AppViewModel, opsVm: OperationsViewModel) {
                         onToggleLanguage = vm::toggleLanguage,
                         onLogin = vm::login,
                         onRegister = vm::register,
-                        onResetPassword = vm::resetPassword
+                        onResetPassword = vm::resetPassword,
+                        onRequestEmailResetOtp = vm::requestEmailResetOtp,
+                        onResetPasswordWithEmailOtp = vm::resetPasswordWithEmailOtp
                     )
                 }
 
@@ -506,18 +508,20 @@ private fun MainWorkspace(
             IncomeExpenseScreen(
                 expenses = expenses,
                 incomes = incomes,
+                sales = sales,
+                payments = payments,
                 accounts = accounts,
                 currencySymbol = state.activeShop.currencySymbol,
                 isBengali = strings.isBengali,
                 onBack = { subScreen = SubScreen.None },
-                onAddExpense = { category, amountPaisa, method, desc ->
-                    opsVm.addExpense(category, amountPaisa, method, desc, null) { res ->
+                onAddExpense = { category, amountPaisa, method, desc, dateIso ->
+                    opsVm.addExpense(category, amountPaisa, method, desc, null, dateIso) { res ->
                         res.onSuccess { vm.showMessage(strings.saveSuccess) }
                             .onFailure { vm.showMessage(it.localizedMessage ?: "Error", isError = true) }
                     }
                 },
-                onAddIncome = { category, amountPaisa, method, desc ->
-                    opsVm.addIncome(category, amountPaisa, method, desc) { res ->
+                onAddIncome = { category, amountPaisa, method, desc, dateIso ->
+                    opsVm.addIncome(category, amountPaisa, method, desc, dateIso) { res ->
                         res.onSuccess { vm.showMessage(strings.saveSuccess) }
                             .onFailure { vm.showMessage(it.localizedMessage ?: "Error", isError = true) }
                     }
@@ -526,6 +530,15 @@ private fun MainWorkspace(
                     opsVm.transfer(from, to, amountPaisa, note) { res ->
                         res.onSuccess { vm.showMessage(strings.saveSuccess) }
                             .onFailure { vm.showMessage(it.localizedMessage ?: "Error", isError = true) }
+                    }
+                },
+                onExportMonthlyPdf = { year, month1Based, uri, shareAfter ->
+                    opsVm.exportMonthlyReportPdf(context, year, month1Based, uri, shareAfter) { res ->
+                        res.onSuccess {
+                            if (!shareAfter) vm.showMessage(if (strings.isBengali) "মাসিক রিপোর্ট PDF সংরক্ষিত হয়েছে" else "Monthly report PDF saved")
+                        }.onFailure {
+                            vm.showMessage(it.localizedMessage ?: "PDF failed", isError = true)
+                        }
                     }
                 }
             )
@@ -714,6 +727,12 @@ private fun MainWorkspace(
                             onSetThemeMode = vm::setThemeMode,
                             onOpenEmployees = { subScreen = SubScreen.Tools(ToolTab.EMPLOYEES) },
                             onOpenAlerts = { subScreen = SubScreen.Tools(ToolTab.ALERTS) },
+                            onUpdateEmail = { newEmail, onDone ->
+                                vm.updateUserEmail(newEmail) { res ->
+                                    if (res.isSuccess) vm.showMessage(strings.saveSuccess)
+                                    onDone(res)
+                                }
+                            },
                             onLogout = vm::logout
                         )
                     }

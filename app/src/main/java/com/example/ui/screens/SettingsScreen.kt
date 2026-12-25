@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Language
@@ -94,6 +95,7 @@ fun SettingsScreen(
     onSetThemeMode: (ThemeMode) -> Unit,
     onOpenEmployees: () -> Unit = {},
     onOpenAlerts: () -> Unit = {},
+    onUpdateEmail: (String, (Result<String>) -> Unit) -> Unit = { _, _ -> },
     onLogout: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -103,6 +105,7 @@ fun SettingsScreen(
     var showSwitchShopDialog by remember { mutableStateOf(false) }
     var showAdminDirDialog by remember { mutableStateOf(false) }
     var showPinDialog by remember { mutableStateOf(false) }
+    var showEmailDialog by remember { mutableStateOf(false) }
     var showAuditDialog by remember { mutableStateOf(false) }
     var showLogoutDialog by remember { mutableStateOf(false) }
 
@@ -147,6 +150,12 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        Text(
+                            text = user.email?.takeIf { it.isNotBlank() }
+                                ?: (if (strings.isBengali) "ইমেইল যুক্ত নয়" else "No email linked"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (!user.email.isNullOrBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                        )
                         Spacer(Modifier.height(6.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             StatusPill(
@@ -176,6 +185,15 @@ fun SettingsScreen(
                     subtitle = activeShop.shopName,
                     onClick = onEditShop,
                     testTag = "settings_edit_shop"
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                SettingsRowItem(
+                    icon = Icons.Outlined.Email,
+                    title = if (strings.isBengali) "অ্যাকাউন্ট ইমেইল" else "Account Email",
+                    subtitle = user.email?.takeIf { it.isNotBlank() }
+                        ?: (if (strings.isBengali) "পাসওয়ার্ড রিসেটের জন্য ইমেইল যোগ করুন" else "Add email for password reset"),
+                    onClick = { showEmailDialog = true },
+                    testTag = "settings_update_email"
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 SettingsRowItem(
@@ -486,6 +504,59 @@ fun SettingsScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showAuditDialog = false }) { Text(strings.confirm) }
+            }
+        )
+    }
+
+    if (showEmailDialog) {
+        var emailInput by remember(user.email) { mutableStateOf(user.email.orEmpty()) }
+        var emailError by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { showEmailDialog = false },
+            title = { Text(if (strings.isBengali) "অ্যাকাউন্ট ইমেইল আপডেট" else "Update Account Email") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (strings.isBengali)
+                            "এই ইমেইলটি পাসওয়ার্ড রিসেট OTP, দোকানের প্রোফাইল ও ব্যাকআপে সংযুক্ত থাকবে।"
+                        else
+                            "This email is linked to password reset OTP, shop profile, and backups.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = emailInput,
+                        onValueChange = { emailInput = it; emailError = null },
+                        label = { Text(if (strings.isBengali) "ইমেইল ঠিকানা" else "Email address") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("update_email_input")
+                    )
+                    if (emailError != null) {
+                        Text(emailError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val trimmed = emailInput.trim()
+                        if (trimmed.isBlank() || !trimmed.contains("@") || !trimmed.contains(".")) {
+                            emailError = if (strings.isBengali) "সঠিক ইমেইল ঠিকানা লিখুন।" else "Please enter a valid email address."
+                        } else {
+                            onUpdateEmail(trimmed) { res ->
+                                res.onSuccess { showEmailDialog = false }
+                                    .onFailure { err -> emailError = err.localizedMessage ?: "Error" }
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("save_email_button")
+                ) {
+                    Text(strings.confirm)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEmailDialog = false }) { Text(strings.cancel) }
             }
         )
     }

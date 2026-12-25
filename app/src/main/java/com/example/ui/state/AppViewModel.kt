@@ -327,6 +327,38 @@ class AppViewModel(
         }
     }
 
+    fun requestEmailResetOtp(email: String, onResult: (Result<String>) -> Unit) {
+        viewModelScope.launch {
+            _authBusy.value = true
+            val res = authRepo.requestEmailResetOtp(email)
+            _authBusy.value = false
+            onResult(res)
+        }
+    }
+
+    fun resetPasswordWithEmailOtp(
+        email: String,
+        otp: String,
+        newPassword: String,
+        confirmPassword: String,
+        onResult: (AuthResult) -> Unit
+    ) {
+        viewModelScope.launch {
+            _authBusy.value = true
+            val result = authRepo.resetPasswordWithEmailOtp(email, otp, newPassword, confirmPassword)
+            _authBusy.value = false
+            onResult(result)
+        }
+    }
+
+    fun updateUserEmail(newEmail: String, onDone: (Result<String>) -> Unit) {
+        val uid = currentUser.value?.id ?: return
+        viewModelScope.launch {
+            val res = authRepo.updateUserEmail(uid, newEmail)
+            onDone(res)
+        }
+    }
+
     fun logout() {
         viewModelScope.launch {
             prefsManager.clearSession()
@@ -351,9 +383,9 @@ class AppViewModel(
         val user = currentUser.value ?: return
         viewModelScope.launch {
             val result = if (existingShop == null) {
-                shopRepo.createShop(user.id, form)
+                shopRepo.createShop(user.id, form, ownerEmail = user.email)
             } else {
-                shopRepo.updateShop(user.id, existingShop, form)
+                shopRepo.updateShop(user.id, existingShop, form, ownerEmail = user.email)
             }
             result.onSuccess { shop ->
                 _activeShopId.value = shop.shopId
@@ -414,7 +446,13 @@ class AppViewModel(
     fun exportBackup(context: Context, uri: Uri, onDone: (Result<Int>) -> Unit) {
         val ready = sessionState.value as? SessionState.Ready ?: return
         viewModelScope.launch {
-            val res = backupRepo.exportShopBackupJson(context, ready.activeShop.shopId, ready.user.id, uri)
+            val res = backupRepo.exportShopBackupJson(
+                context = context,
+                shopId = ready.activeShop.shopId,
+                actorUserId = ready.user.id,
+                targetUri = uri,
+                accountEmail = ready.user.email
+            )
             onDone(res)
         }
     }

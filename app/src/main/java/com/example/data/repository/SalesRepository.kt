@@ -40,7 +40,7 @@ data class DraftSaleItem(
     val description: String = ""
 ) {
     val lineTotalPaisa: Long
-        get() = ((qtyMilli * unitPricePaisa) / 1000L - discountPaisa).coerceAtLeast(0L)
+        get() = (((qtyMilli * unitPricePaisa) + 500L) / 1000L - discountPaisa).coerceAtLeast(0L)
 }
 
 data class DraftPaymentSplit(

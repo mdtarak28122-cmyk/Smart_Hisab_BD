@@ -33,7 +33,8 @@ class BackupRepository(
         context: Context,
         shopId: String,
         actorUserId: String,
-        targetUri: Uri
+        targetUri: Uri,
+        accountEmail: String? = null
     ): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             val shop = shopDao.getById(shopId) ?: error("Active shop not found")
@@ -42,7 +43,8 @@ class BackupRepository(
 
             val root = JSONObject().apply {
                 put("app", "Smart Hisab BD")
-                put("schemaVersion", 1)
+                put("schemaVersion", 2)
+                put("accountEmail", accountEmail ?: shop.ownerEmail ?: shop.email ?: JSONObject.NULL)
                 put("timezone", DateTimeUtil.DHAKA_TIMEZONE_ID)
                 put("exportedAt", DateTimeUtil.nowEpochMillis())
                 put("tablesDefined", JSONArray(SmartHisabDatabase.ALL_24_TABLE_NAMES))
@@ -51,6 +53,7 @@ class BackupRepository(
                     put("shopCode", shop.shopCode)
                     put("shopName", shop.shopName)
                     put("ownerName", shop.ownerName ?: JSONObject.NULL)
+                    put("ownerEmail", shop.ownerEmail ?: accountEmail ?: JSONObject.NULL)
                     put("primaryPhone", shop.primaryPhone ?: JSONObject.NULL)
                     put("altPhone", shop.altPhone ?: JSONObject.NULL)
                     put("address", shop.address ?: JSONObject.NULL)

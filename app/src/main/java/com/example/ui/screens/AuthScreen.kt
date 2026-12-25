@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -33,6 +35,7 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -40,6 +43,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -55,6 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -73,6 +78,7 @@ import com.example.ui.components.StatusPill
 import kotlinx.coroutines.delay
 
 private enum class AuthMode { LOGIN, REGISTER, RESET }
+private enum class ResetMethod { EMAIL_OTP, RECOVERY_CODE }
 
 @Composable
 fun AuthScreen(
@@ -82,15 +88,20 @@ fun AuthScreen(
     onToggleLanguage: () -> Unit,
     onLogin: (String, String, Boolean, (AuthResult) -> Unit) -> Unit,
     onRegister: (String, String, String, String, String, String, Boolean, (AuthResult) -> Unit) -> Unit,
-    onResetPassword: (String, String, String, String, (AuthResult) -> Unit) -> Unit
+    onResetPassword: (String, String, String, String, (AuthResult) -> Unit) -> Unit,
+    onRequestEmailResetOtp: (String, (Result<String>) -> Unit) -> Unit = { _, _ -> },
+    onResetPasswordWithEmailOtp: (String, String, String, String, (AuthResult) -> Unit) -> Unit = { _, _, _, _, _ -> }
 ) {
+    val context = LocalContext.current
     var mode by rememberSaveable { mutableStateOf(if (hasAnyUser) AuthMode.LOGIN else AuthMode.REGISTER) }
+    var resetMethod by rememberSaveable { mutableStateOf(ResetMethod.EMAIL_OTP) }
     var fullName by rememberSaveable { mutableStateOf("") }
     var username by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var confirmPassword by rememberSaveable { mutableStateOf("") }
     var recoveryCode by rememberSaveable { mutableStateOf("") }
+    var otpCode by rememberSaveable { mutableStateOf("") }
     var selectedRole by rememberSaveable { mutableStateOf(UserRole.SHOP_ADMIN) }
     var rememberLogin by rememberSaveable { mutableStateOf(true) }
     var showPassword by rememberSaveable { mutableStateOf(false) }
@@ -120,6 +131,12 @@ fun AuthScreen(
             AuthErrorReason.INVALID_RECOVERY_CODE ->
                 if (strings.isBengali) "রিকভারি কোড বা ইউজারনেম সঠিক নয়।" else "Invalid username or recovery code."
             AuthErrorReason.INVALID_PIN_FORMAT -> strings.errorPinFormat
+            AuthErrorReason.INVALID_EMAIL ->
+                if (strings.isBengali) "সঠিক ইমেইল ঠিকানা লিখুন।" else "Please enter a valid email address."
+            AuthErrorReason.EMAIL_NOT_FOUND ->
+                if (strings.isBengali) "এই ইমেইল দিয়ে কোনো অ্যাকাউন্ট পাওয়া যায়নি।" else "No account found with this email."
+            AuthErrorReason.INVALID_OR_EXPIRED_OTP ->
+                if (strings.isBengali) "OTP সঠিক নয় বা মেয়াদ শেষ হয়ে গেছে (১০ মিনিট)।" else "Invalid or expired OTP (10 min limit)."
         }
         is AuthResult.Success -> null
     }
@@ -231,15 +248,40 @@ fun AuthScreen(
                             }
                         }
 
-                        OutlinedTextField(
-                            value = username,
-                            onValueChange = { username = it; errorText = null },
-                            label = { Text(strings.usernameOrEmail) },
-                            leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
-                            singleLine = true,
-                            shape = MaterialTheme.shapes.small,
-                            modifier = Modifier.fillMaxWidth().testTag("auth_username_input")
-                        )
+                        AnimatedVisibility(visible = mode == AuthMode.RESET) {
+                            Column {
+                                Spacer(Modifier.height(6.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FilterChip(
+                                        selected = resetMethod == ResetMethod.EMAIL_OTP,
+                                        onClick = { resetMethod = ResetMethod.EMAIL_OTP; errorText = null; successText = null },
+                                        label = { Text(if (strings.isBengali) "ইমেইল OTP" else "Email OTP") },
+                                        leadingIcon = { Icon(Icons.Outlined.Email, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                        modifier = Modifier.testTag("reset_method_email_chip")
+                                    )
+                                    FilterChip(
+                                        selected = resetMethod == ResetMethod.RECOVERY_CODE,
+                                        onClick = { resetMethod = ResetMethod.RECOVERY_CODE; errorText = null; successText = null },
+                                        label = { Text(if (strings.isBengali) "রিকভারি কোড" else "Recovery Code") },
+                                        leadingIcon = { Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                        modifier = Modifier.testTag("reset_method_recovery_chip")
+                                    )
+                                }
+                                Spacer(Modifier.height(10.dp))
+                            }
+                        }
+
+                        if (!(mode == AuthMode.RESET && resetMethod == ResetMethod.EMAIL_OTP)) {
+                            OutlinedTextField(
+                                value = username,
+                                onValueChange = { username = it; errorText = null },
+                                label = { Text(strings.usernameOrEmail) },
+                                leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
+                                singleLine = true,
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier.fillMaxWidth().testTag("auth_username_input")
+                            )
+                        }
 
                         AnimatedVisibility(visible = mode == AuthMode.REGISTER) {
                             Column {
@@ -247,7 +289,12 @@ fun AuthScreen(
                                 OutlinedTextField(
                                     value = email,
                                     onValueChange = { email = it; errorText = null },
-                                    label = { Text(strings.emailOptional) },
+                                    label = {
+                                        Text(
+                                            if (strings.isBengali) "ইমেইল (রিসেট ও ব্যাকআপের জন্য সুপারিশকৃত)"
+                                            else "Email (recommended for reset & backup)"
+                                        )
+                                    },
                                     leadingIcon = { Icon(Icons.Outlined.Email, contentDescription = null) },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                                     singleLine = true,
@@ -284,7 +331,98 @@ fun AuthScreen(
                             }
                         }
 
-                        AnimatedVisibility(visible = mode == AuthMode.RESET) {
+                        AnimatedVisibility(visible = mode == AuthMode.RESET && resetMethod == ResetMethod.EMAIL_OTP) {
+                            Column {
+                                OutlinedTextField(
+                                    value = email,
+                                    onValueChange = { email = it; errorText = null },
+                                    label = { Text(if (strings.isBengali) "নিবন্ধিত ইমেইল ঠিকানা" else "Registered Email Address") },
+                                    leadingIcon = { Icon(Icons.Outlined.Email, contentDescription = null) },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                    singleLine = true,
+                                    shape = MaterialTheme.shapes.small,
+                                    modifier = Modifier.fillMaxWidth().testTag("auth_reset_email_input")
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = if (strings.isBengali)
+                                        "অফলাইন মোডে স্বয়ংক্রিয় সার্ভার ইমেইল পাঠানো হয় না (এর জন্য Firebase/SMTP প্রয়োজন)। নিচের বাটনে চাপলে ৬ সংখ্যার OTP তৈরি হয়ে আপনার ইমেইল অ্যাপে খসড়া (draft) আকারে খুলবে — মেয়াদ ১০ মিনিট।"
+                                    else
+                                        "Offline mode cannot send automatic server emails (requires Firebase/SMTP). Tapping below generates a 6-digit OTP (10 min expiry) and opens a draft in your email app.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedButton(
+                                    enabled = !isBusy,
+                                    onClick = {
+                                        errorText = null
+                                        successText = null
+                                        val cleanEmail = email.trim()
+                                        if (cleanEmail.isBlank() || !cleanEmail.contains("@") || !cleanEmail.contains(".")) {
+                                            errorText = if (strings.isBengali) "সঠিক ইমেইল ঠিকানা লিখুন।" else "Please enter a valid email address."
+                                        } else {
+                                            onRequestEmailResetOtp(cleanEmail) { res ->
+                                                res.onSuccess { otp ->
+                                                    val subject = if (strings.isBengali) "Smart Hisab BD - পাসওয়ার্ড রিসেট OTP" else "Smart Hisab BD - Password Reset OTP"
+                                                    val body = if (strings.isBengali) {
+                                                        "আপনার Smart Hisab BD পাসওয়ার্ড রিসেট OTP: $otp\nএই কোডের মেয়াদ ১০ মিনিট।\nঅনুরোধের ইমেইল: $cleanEmail"
+                                                    } else {
+                                                        "Your Smart Hisab BD password reset OTP: $otp\nValid for 10 minutes.\nAccount email: $cleanEmail"
+                                                    }
+                                                    val mailIntent = Intent(Intent.ACTION_SENDTO).apply {
+                                                        data = Uri.parse("mailto:")
+                                                        putExtra(Intent.EXTRA_EMAIL, arrayOf(cleanEmail))
+                                                        putExtra(Intent.EXTRA_SUBJECT, subject)
+                                                        putExtra(Intent.EXTRA_TEXT, body)
+                                                    }
+                                                    val launched = runCatching { context.startActivity(mailIntent) }.isSuccess
+                                                    successText = if (launched) {
+                                                        if (strings.isBengali)
+                                                            "OTP তৈরি হয়েছে এবং ইমেইল অ্যাপ খোলা হয়েছে ($cleanEmail)। কোডটি ১০ মিনিটের মধ্যে ব্যবহার করুন।"
+                                                        else
+                                                            "OTP generated and email draft opened for $cleanEmail. Valid for 10 minutes."
+                                                    } else {
+                                                        if (strings.isBengali)
+                                                            "ইমেইল অ্যাপ পাওয়া যায়নি এবং অফলাইন মোডে সার্ভার ইমেইল চালু নেই। অনুগ্রহ করে ইমেইল অ্যাপ কনফিগার করুন অথবা রিকভারি কোড ব্যবহার করুন।"
+                                                        else
+                                                            "No email app found and automatic server email is not enabled offline. Please configure an email app or use Recovery Code."
+                                                    }
+                                                }.onFailure { err ->
+                                                    errorText = when (err.message) {
+                                                        "INVALID_EMAIL" ->
+                                                            if (strings.isBengali) "সঠিক ইমেইল ঠিকানা লিখুন।" else "Please enter a valid email address."
+                                                        "EMAIL_NOT_FOUND" ->
+                                                            if (strings.isBengali) "এই ইমেইল দিয়ে কোনো অ্যাকাউন্ট পাওয়া যায়নি।" else "No account found with this email."
+                                                        else -> err.localizedMessage
+                                                            ?: (if (strings.isBengali) "OTP তৈরি করা যায়নি।" else "Could not generate OTP.")
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("send_email_otp_button")
+                                ) {
+                                    Icon(Icons.Outlined.Send, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(if (strings.isBengali) "OTP তৈরি ও ইমেইল অ্যাপ খুলুন" else "Generate OTP & Open Email")
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                OutlinedTextField(
+                                    value = otpCode,
+                                    onValueChange = { if (it.length <= 6 && it.all { ch -> ch.isDigit() }) { otpCode = it; errorText = null } },
+                                    label = { Text(if (strings.isBengali) "৬ সংখ্যার OTP কোড" else "6-Digit OTP Code") },
+                                    leadingIcon = { Icon(Icons.Outlined.Key, contentDescription = null) },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                    singleLine = true,
+                                    shape = MaterialTheme.shapes.small,
+                                    modifier = Modifier.fillMaxWidth().testTag("auth_reset_otp_input")
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(visible = mode == AuthMode.RESET && resetMethod == ResetMethod.RECOVERY_CODE) {
                             Column {
                                 Spacer(Modifier.height(10.dp))
                                 OutlinedTextField(
@@ -412,19 +550,39 @@ fun AuthScreen(
                                     ) { res ->
                                         errorText = mapAuthError(res)
                                     }
-                                    AuthMode.RESET -> onResetPassword(
-                                        username, recoveryCode, password, confirmPassword
-                                    ) { res ->
-                                        if (res is AuthResult.Success) {
-                                            successText = if (strings.isBengali)
-                                                "পাসওয়ার্ড আপডেট হয়েছে। এখন লগইন করুন।"
-                                            else "Password updated. You can now sign in."
-                                            password = ""
-                                            confirmPassword = ""
-                                            recoveryCode = ""
-                                            mode = AuthMode.LOGIN
+                                    AuthMode.RESET -> {
+                                        if (resetMethod == ResetMethod.EMAIL_OTP) {
+                                            onResetPasswordWithEmailOtp(
+                                                email.trim(), otpCode.trim(), password, confirmPassword
+                                            ) { res ->
+                                                if (res is AuthResult.Success) {
+                                                    successText = if (strings.isBengali)
+                                                        "পাসওয়ার্ড আপডেট হয়েছে। এখন লগইন করুন।"
+                                                    else "Password updated. You can now sign in."
+                                                    password = ""
+                                                    confirmPassword = ""
+                                                    otpCode = ""
+                                                    mode = AuthMode.LOGIN
+                                                } else {
+                                                    errorText = mapAuthError(res)
+                                                }
+                                            }
                                         } else {
-                                            errorText = mapAuthError(res)
+                                            onResetPassword(
+                                                username, recoveryCode, password, confirmPassword
+                                            ) { res ->
+                                                if (res is AuthResult.Success) {
+                                                    successText = if (strings.isBengali)
+                                                        "পাসওয়ার্ড আপডেট হয়েছে। এখন লগইন করুন।"
+                                                    else "Password updated. You can now sign in."
+                                                    password = ""
+                                                    confirmPassword = ""
+                                                    recoveryCode = ""
+                                                    mode = AuthMode.LOGIN
+                                                } else {
+                                                    errorText = mapAuthError(res)
+                                                }
+                                            }
                                         }
                                     }
                                 }

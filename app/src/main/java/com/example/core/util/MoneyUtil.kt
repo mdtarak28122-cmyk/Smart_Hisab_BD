@@ -6,12 +6,14 @@ import java.text.NumberFormat
 import java.util.Locale
 
 /**
- * Decimal-safe monetary helpers.
+ * Decimal-safe monetary and quantity helpers.
  * All financial values in Smart Hisab BD are stored as integer paisa (Long):
- * 100 paisa = 1.00 BDT (৳). Floating-point arithmetic is never used.
+ * 100 paisa = 1.00 BDT (৳). Quantities are stored as milli-units (Long):
+ * 1000 milli = 1.000 unit. Floating-point arithmetic is never used for math.
  */
 object MoneyUtil {
     const val PAISA_PER_TAKA = 100L
+    const val MILLI_PER_UNIT = 1000L
 
     fun formatBdt(
         amountPaisa: Long,
@@ -33,16 +35,9 @@ object MoneyUtil {
     }
 
     fun parseTakaToPaisa(input: String): Long? {
-        val normalized = input.trim()
+        val normalized = DateTimeUtil.normalizeDigits(input.trim())
             .replace("৳", "")
             .replace(",", "")
-            .map { ch ->
-                when (ch) {
-                    '০' -> '0'; '১' -> '1'; '২' -> '2'; '৩' -> '3'; '৪' -> '4'
-                    '৫' -> '5'; '৬' -> '6'; '৭' -> '7'; '৮' -> '8'; '৯' -> '9'
-                    else -> ch
-                }
-            }.joinToString("")
         if (normalized.isEmpty()) return null
         return runCatching {
             BigDecimal(normalized)
@@ -51,4 +46,32 @@ object MoneyUtil {
                 .longValueExact()
         }.getOrNull()
     }
+
+    fun formatPaisaForInput(amountPaisa: Long): String {
+        return BigDecimal.valueOf(amountPaisa)
+            .divide(BigDecimal.valueOf(PAISA_PER_TAKA), 2, RoundingMode.HALF_UP)
+            .stripTrailingZeros()
+            .toPlainString()
+    }
+
+    fun parseDecimalToMilli(input: String): Long? {
+        val normalized = DateTimeUtil.normalizeDigits(input.trim()).replace(",", "")
+        if (normalized.isEmpty()) return null
+        return runCatching {
+            BigDecimal(normalized)
+                .multiply(BigDecimal.valueOf(MILLI_PER_UNIT))
+                .setScale(0, RoundingMode.HALF_UP)
+                .longValueExact()
+        }.getOrNull()
+    }
+
+    fun formatMilli(qtyMilli: Long, isBengali: Boolean): String {
+        val raw = BigDecimal.valueOf(qtyMilli)
+            .divide(BigDecimal.valueOf(MILLI_PER_UNIT), 3, RoundingMode.HALF_UP)
+            .stripTrailingZeros()
+            .toPlainString()
+        return DateTimeUtil.localizeDigits(raw, isBengali)
+    }
+
+    fun formatMilliPlain(qtyMilli: Long): String = formatMilli(qtyMilli, false)
 }
