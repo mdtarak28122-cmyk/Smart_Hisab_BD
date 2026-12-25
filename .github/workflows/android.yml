@@ -38,9 +38,9 @@ jobs:
             -type f -name sdkmanager 2>/dev/null | head -n 1)
 
           if [ -z "$SDKMANAGER" ]; then
-            echo "sdkmanager not found. Installing command line tools."
+            echo "Installing Android Command Line Tools"
 
-            mkdir -p "$ANDROID_HOME/cmdline-tools"
+            mkdir -p "$RUNNER_TEMP/android-tools"
 
             cd "$RUNNER_TEMP"
 
@@ -48,37 +48,42 @@ jobs:
               https://dl.google.com/android/repository/commandlinetools-linux-12266719_latest.zip \
               -o commandline-tools.zip
 
-            mkdir -p android-tools
             unzip -q commandline-tools.zip -d android-tools
 
-            mkdir -p "$ANDROID_HOME/cmdline-tools/latest"
-
-            cp -R android-tools/cmdline-tools/. \
-              "$ANDROID_HOME/cmdline-tools/latest/"
-
-            SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+            SDKMANAGER="$RUNNER_TEMP/android-tools/cmdline-tools/bin/sdkmanager"
           fi
 
-          chmod +x "$SDKMANAGER"
+          if [ ! -f "$SDKMANAGER" ]; then
+            echo "SDK Manager not found"
+            exit 1
+          fi
 
           echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
-          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
-          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
 
-          "$SDKMANAGER" --version
+          echo "Android SDK Manager found successfully"
+
+          bash "$SDKMANAGER" --version
 
       - name: Accept Android SDK Licenses
         shell: bash
         run: |
-          yes | "$SDKMANAGER" \
+          yes | bash "$SDKMANAGER" \
             --sdk_root="$ANDROID_HOME" --licenses || true
 
       - name: Install Android SDK
+        shell: bash
         run: |
-          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install \
+          bash "$SDKMANAGER" \
+            --sdk_root="$ANDROID_HOME" \
+            --install \
             "platform-tools" \
             "platforms;android-36" \
             "build-tools;36.0.0"
+
+      - name: Verify Android SDK
+        run: |
+          ls "$ANDROID_HOME/platforms"
+          ls "$ANDROID_HOME/build-tools"
 
       - name: Create Debug Keystore
         run: |
@@ -96,6 +101,10 @@ jobs:
         run: |
           gradle --no-daemon assembleDebug
 
+      - name: Verify APK
+        run: |
+          ls -lh app/build/outputs/apk/debug/
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
@@ -103,4 +112,3 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 7
-
