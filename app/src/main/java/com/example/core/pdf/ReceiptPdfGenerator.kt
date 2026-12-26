@@ -11,6 +11,7 @@ import android.graphics.pdf.PdfDocument
 import com.example.core.util.DateTimeUtil
 import com.example.core.util.MoneyUtil
 import com.example.core.util.QrCodeGenerator
+import com.example.core.util.ShopPresetCatalog
 import com.example.data.local.CustomerEntity
 import com.example.data.local.ExpenseEntity
 import com.example.data.local.IncomeEntity
@@ -97,8 +98,13 @@ object ReceiptPdfGenerator {
         val width = format.widthPt
         val items = payload.optJSONArray("items") ?: JSONArray()
         val qrSizePt = if (format.isThermal) 72f else 90f
+        val extraDescHeight = (0 until items.length()).count {
+            items.getJSONObject(it).optString("description", "").isNotBlank()
+        } * 11
+        val terms = shopJson.optString("termsAndConditions", "")
+        val termsHeight = if (terms.isNotBlank()) 32 else 0
         val height = if (format.isThermal) {
-            (420 + items.length() * 28).coerceAtLeast(500)
+            (465 + items.length() * 30 + extraDescHeight + termsHeight).coerceAtLeast(540)
         } else {
             format.heightPt
         }
@@ -152,23 +158,28 @@ object ReceiptPdfGenerator {
 
         // Shop Header
         c.drawText(shopJson.optString("shopName", "Smart Hisab BD"), width / 2f, y + titlePaint.textSize, titlePaint)
-        y += titlePaint.textSize + 6f
+        y += titlePaint.textSize + 5f
 
         mutedPaint.textAlign = Paint.Align.CENTER
+        shopJson.optString("customCategoryLabel", "").takeIf { it.isNotBlank() }?.let {
+            c.drawText(it.take(52), width / 2f, y + mutedPaint.textSize, mutedPaint)
+            y += mutedPaint.textSize + 3f
+        }
         shopJson.optString("address", "").takeIf { it.isNotBlank() }?.let {
             c.drawText(it.take(56), width / 2f, y + mutedPaint.textSize, mutedPaint)
             y += mutedPaint.textSize + 4f
         }
-        shopJson.optString("primaryPhone", "").takeIf { it.isNotBlank() }?.let {
-            c.drawText("Tel: $it", width / 2f, y + mutedPaint.textSize, mutedPaint)
+        val phoneText = listOfNotNull(
+            shopJson.optString("primaryPhone", "").takeIf { it.isNotBlank() },
+            shopJson.optString("altPhone", "").takeIf { it.isNotBlank() }
+        ).joinToString(" / ")
+        if (phoneText.isNotBlank()) {
+            c.drawText("Tel: $phoneText", width / 2f, y + mutedPaint.textSize, mutedPaint)
             y += mutedPaint.textSize + 4f
         }
         val receiptType = payload.optString("type", "SALE")
-        val docTitle = if (receiptType == "PAYMENT") {
-            if (isBengali) "পেমেন্ট রসিদ" else "PAYMENT RECEIPT"
-        } else {
-            if (isBengali) "বিক্রয় রসিদ" else "SALES RECEIPT"
-        }
+        val templateKey = shopJson.optString("receiptTemplate", ShopPresetCatalog.TEMPLATE_MODERN)
+        val docTitle = ShopPresetCatalog.receiptHeading(templateKey, receiptType, isBengali)
         c.drawText(docTitle, width / 2f, y + boldPaint.textSize, boldPaint.apply { textAlign = Paint.Align.CENTER })
         y += boldPaint.textSize + 8f
         boldPaint.textAlign = Paint.Align.LEFT
@@ -238,7 +249,13 @@ object ReceiptPdfGenerator {
                 bodyPaint.textAlign = Paint.Align.LEFT
                 y += bodyPaint.textSize + 2f
                 c.drawText("   $qtyStr $unit x ${MoneyUtil.formatBdt(price, false, currency)}", margin + 2f, y, mutedPaint)
-                y += mutedPaint.textSize + 7f
+                y += mutedPaint.textSize + 3f
+                val itemDesc = item.optString("description", "").trim()
+                if (itemDesc.isNotBlank()) {
+                    c.drawText("   ${itemDesc.take(if (format.isThermal) 24 else 58)}", margin + 2f, y, mutedPaint)
+                    y += mutedPaint.textSize + 3f
+                }
+                y += 4f
             }
 
             c.drawLine(margin, y, width - margin, y, linePaint)
@@ -256,17 +273,33 @@ object ReceiptPdfGenerator {
                 y += 15f
             }
             totalForQr = payload.optLong("grandTotalPaisa")
+            val tendered = payload.optLong("tenderedPaisa", payload.optLong("paidPaisa"))
             paidForQr = payload.optLong("paidPaisa")
+            val changeReturn = payload.optLong("changeReturnPaisa", 0L)
             dueForQr = payload.optLong("duePaisa")
             drawSummaryRow(c, "Grand Total", MoneyUtil.formatBdt(totalForQr, false, currency), margin, width - margin, y, boldPaint)
-            y += 16f
-            drawSummaryRow(c, "Total Paid", MoneyUtil.formatBdt(paidForQr, false, currency), margin, width - margin, y, bodyPaint)
             y += 15f
+            drawSummaryRow(c, "Total Paid", MoneyUtil.formatBdt(if (changeReturn > 0L) tendered else paidForQr, false, currency), margin, width - margin, y, bodyPaint)
+            y += 14f
+            if (changeReturn > 0L) {
+                drawSummaryRow(c, "Change Return", MoneyUtil.formatBdt(changeReturn, false, currency), margin, width - margin, y, boldPaint.apply { color = emerald })
+                boldPaint.color = darkText
+                y += 14f
+            }
             drawSummaryRow(c, "Due", MoneyUtil.formatBdt(dueForQr, false, currency), margin, width - margin, y, boldPaint.apply {
                 color = if (dueForQr > 0L) errorRed else emerald
             })
             boldPaint.color = darkText
-            y += 18f
+            y += 14f
+            val payMethods = payload.optJSONArray("payments") ?: JSONArray()
+            if (payMethods.length() > 0) {
+                val methodSummary = (0 until payMethods.length()).joinToString(", ") { idx ->
+                    val pm = payMethods.getJSONObject(idx)
+                    "${pm.optString("method")}: ${MoneyUtil.formatBdt(pm.optLong("amountPaisa"), false, currency)}"
+                }
+                c.drawText("Payment: ${methodSummary.take(64)}", margin, y, mutedPaint)
+                y += 14f
+            }
         }
 
         // Dedicated Square Verification QR Code Box inside receipt
@@ -302,6 +335,13 @@ object ReceiptPdfGenerator {
         }
 
         mutedPaint.textAlign = Paint.Align.CENTER
+        if (terms.isNotBlank()) {
+            terms.lines().take(3).forEach { line ->
+                c.drawText(line.take(if (format.isThermal) 34 else 72), width / 2f, y, mutedPaint)
+                y += 10f
+            }
+            y += 3f
+        }
         val footer = shopJson.optString("footerMessage", "Thank you, please visit again!")
         c.drawText(footer.take(60), width / 2f, y, mutedPaint)
         y += 12f

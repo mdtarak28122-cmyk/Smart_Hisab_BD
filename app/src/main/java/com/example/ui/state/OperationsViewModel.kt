@@ -8,8 +8,10 @@ import androidx.lifecycle.viewModelScope
 import com.example.AppContainer
 import com.example.core.pdf.ReceiptFormat
 import com.example.core.pdf.ReceiptPdfGenerator
+import com.example.core.pdf.ReceiptPrintHelper
 import com.example.core.pdf.ShareHelper
 import com.example.core.util.DateTimeUtil
+import com.example.core.util.ShopPresetCatalog
 import com.example.data.local.AccountEntity
 import com.example.data.local.AccountTransactionEntity
 import com.example.data.local.CustomerEntity
@@ -227,6 +229,7 @@ class OperationsViewModel(
         isBengali: Boolean,
         targetUri: Uri?,
         shareAfter: Boolean,
+        printAfter: Boolean = false,
         onDone: (Result<Unit>) -> Unit
     ) {
         viewModelScope.launch {
@@ -243,6 +246,28 @@ class OperationsViewModel(
                 if (shareAfter) {
                     ShareHelper.shareFile(context, tempFile, "application/pdf", receipt.receiptNumber)
                 }
+                if (printAfter) {
+                    ReceiptPrintHelper.printPdfFile(context, receipt.receiptNumber, tempFile, format)
+                }
+            }
+            onDone(res)
+        }
+    }
+
+    fun loadTarekComputerPresetServices(onDone: (Result<Int>) -> Unit) {
+        val s = _activeShop.value ?: return
+        val uid = _actorUserId.value ?: return
+        viewModelScope.launch {
+            val res = runCatching {
+                val existingNames = products.value.map { it.name.trim().lowercase() }.toSet()
+                val forms = ShopPresetCatalog.toProductForms(ShopPresetCatalog.tarekComputerBdServices)
+                    .filter { it.name.trim().lowercase() !in existingNames }
+                var added = 0
+                for (form in forms) {
+                    val saved = inventoryRepo.saveProduct(s.shopId, uid, form, null)
+                    if (saved.isSuccess) added++
+                }
+                added
             }
             onDone(res)
         }

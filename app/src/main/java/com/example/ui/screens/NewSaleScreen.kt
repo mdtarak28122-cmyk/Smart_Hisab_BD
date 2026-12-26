@@ -77,6 +77,8 @@ fun NewSaleScreen(
     products: List<ProductEntity>,
     currencySymbol: String,
     isBengali: Boolean,
+    shopCategory: String = "",
+    onLoadTarekServices: (() -> Unit)? = null,
     onBack: () -> Unit,
     onQuickAddCustomer: () -> Unit,
     onSaveSale: (
@@ -105,6 +107,7 @@ fun NewSaleScreen(
     var paymentMode by remember { mutableStateOf("PAID") } // PAID, PARTIAL, DUE
     var selectedMethod by remember { mutableStateOf("CASH") }
     var paidAmountText by remember { mutableStateOf("") }
+    var tenderedText by remember { mutableStateOf("") }
     val extraSplits = remember { mutableStateListOf<DraftPaymentSplit>() }
     var saving by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
@@ -113,13 +116,22 @@ fun NewSaleScreen(
     val discount = MoneyUtil.parseTakaToPaisa(overallDiscountText) ?: 0L
     val charges = MoneyUtil.parseTakaToPaisa(chargesText) ?: 0L
     val grandTotal = (subtotal - discount + charges).coerceAtLeast(0L)
+    val tenderedInputPaisa = MoneyUtil.parseTakaToPaisa(tenderedText) ?: 0L
     val mainPaid = when (paymentMode) {
         "PAID" -> grandTotal
         "DUE" -> 0L
         else -> MoneyUtil.parseTakaToPaisa(paidAmountText) ?: 0L
     }
-    val totalPaid = (mainPaid + extraSplits.sumOf { it.amountPaisa }).coerceAtMost(grandTotal)
+    val effectiveMainSplitPaisa = if (paymentMode == "PAID" && tenderedInputPaisa > grandTotal) {
+        tenderedInputPaisa
+    } else {
+        mainPaid
+    }
+    val totalTendered = effectiveMainSplitPaisa + extraSplits.sumOf { it.amountPaisa }
+    val totalPaid = totalTendered.coerceAtMost(grandTotal)
+    val changeReturn = (totalTendered - grandTotal).coerceAtLeast(0L)
     val due = (grandTotal - totalPaid).coerceAtLeast(0L)
+    val isServiceShop = shopCategory == "COMPUTER_ONLINE" || shopCategory == "PHOTOCOPY_PRINTING"
 
     fun addOrIncrementStockProduct(p: ProductEntity) {
         val idx = items.indexOfFirst { it.productId == p.id }
@@ -155,7 +167,12 @@ fun NewSaleScreen(
                 title = {
                     Column {
                         Text(
-                            if (isBengali) "নতুন বিক্রি / বাজার রসিদ" else "New Sale / Receipt",
+                            when {
+                                isServiceShop && isBengali -> "নতুন সেবা / কাজের রসিদ"
+                                isServiceShop -> "New Service Receipt"
+                                isBengali -> "নতুন বিক্রি / বাজার রসিদ"
+                                else -> "New Sale / Receipt"
+                            },
                             fontWeight = FontWeight.Bold
                         )
                         if (items.isNotEmpty()) {
@@ -281,6 +298,13 @@ fun NewSaleScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (item.description.isNotBlank()) {
+                                Text(
+                                    item.description,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
                         Text(
                             MoneyUtil.formatBdt(item.lineTotalPaisa, isBengali, currencySymbol),
@@ -332,6 +356,39 @@ fun NewSaleScreen(
                                 }
                             }
                         }
+                        if (paymentMode == "PAID") {
+                            OutlinedTextField(
+                                value = tenderedText,
+                                onValueChange = { tenderedText = it; err = null },
+                                label = { Text(if (isBengali) "প্রাপ্ত টাকা / কাস্টমার দিয়েছেন (৳, ঐচ্ছিক)" else "Cash Tendered (৳, optional)") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("sale_tendered_input")
+                            )
+                            if (changeReturn > 0L) {
+                                Surface(
+                                    shape = MaterialTheme.shapes.small,
+                                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(
+                                            if (isBengali) "ফেরত টাকা (Change Return)" else "Change Return",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                                        )
+                                        Text(
+                                            MoneyUtil.formatBdt(changeReturn, isBengali, currencySymbol),
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         if (paymentMode == "PARTIAL") {
                             OutlinedTextField(
                                 value = paidAmountText,
@@ -374,7 +431,7 @@ fun NewSaleScreen(
                         }
                         saving = true
                         val paymentList = buildList {
-                            if (mainPaid > 0L) add(DraftPaymentSplit(method = selectedMethod, amountPaisa = mainPaid))
+                            if (effectiveMainSplitPaisa > 0L) add(DraftPaymentSplit(method = selectedMethod, amountPaisa = effectiveMainSplitPaisa))
                             addAll(extraSplits)
                         }
                         onSaveSale(selectedCustomer, items.toList(), discount, charges, paymentList, notes) { ok, message ->
@@ -473,9 +530,20 @@ fun NewSaleScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("stock_picker_search_input")
                     )
+                    if (onLoadTarekServices != null && products.none { it.categoryId == "SERVICE" }) {
+                        OutlinedButton(
+                            onClick = onLoadTarekServices,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("load_tarek_services_picker_btn")
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isBengali) "TAREK COMPUTER BD ৮টি সেবা লোড করুন" else "Load 8 TAREK COMPUTER BD Services")
+                        }
+                    }
                     if (filteredProducts.isEmpty()) {
                         Text(
-                            if (isBengali) "কোনো স্টক পণ্য পাওয়া যায়নি" else "No matching stock products",
+                            if (isBengali) "কোনো স্টক পণ্য বা সেবা পাওয়া যায়নি" else "No matching products or services",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(vertical = 20.dp)
@@ -499,10 +567,15 @@ fun NewSaleScreen(
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(p.name, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                                            val isService = p.categoryId == "SERVICE"
                                             Text(
-                                                "${if (isBengali) "স্টক" else "Stock"}: ${MoneyUtil.formatMilli(p.stockQtyMilli, isBengali)} ${p.unit} • ${MoneyUtil.formatBdt(p.sellingPricePaisa, isBengali, currencySymbol)}",
+                                                if (isService) {
+                                                    "${if (isBengali) "সেবা" else "Service"} • ${MoneyUtil.formatBdt(p.sellingPricePaisa, isBengali, currencySymbol)} / ${p.unit}"
+                                                } else {
+                                                    "${if (isBengali) "স্টক" else "Stock"}: ${MoneyUtil.formatMilli(p.stockQtyMilli, isBengali)} ${p.unit} • ${MoneyUtil.formatBdt(p.sellingPricePaisa, isBengali, currencySymbol)}"
+                                                },
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                color = if (isService) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                         if (inCartQty > 0L) {
@@ -549,9 +622,10 @@ fun NewSaleScreen(
     // Sequential Manual Item Dialog ("Add & Next" keeps dialog open!)
     if (showManualItemDialog) {
         var name by remember { mutableStateOf("") }
+        var description by remember { mutableStateOf("") }
         var qtyText by remember { mutableStateOf("1") }
         var priceText by remember { mutableStateOf("") }
-        var unit by remember { mutableStateOf("PCS") }
+        var unit by remember { mutableStateOf(if (isServiceShop) "JOB" else "PCS") }
         var addedCount by remember { mutableIntStateOf(0) }
         var localErr by remember { mutableStateOf<String?>(null) }
 
@@ -561,7 +635,7 @@ fun NewSaleScreen(
 
         fun tryAddManual(): Boolean {
             if (name.isBlank()) {
-                localErr = if (isBengali) "পণ্যের নাম লিখুন" else "Enter item name"
+                localErr = if (isBengali) "পণ্য বা সেবার নাম লিখুন" else "Enter item or service name"
                 return false
             }
             val qty = MoneyUtil.parseDecimalToMilli(qtyText)
@@ -575,11 +649,13 @@ fun NewSaleScreen(
                     productName = name.trim(),
                     qtyMilli = qty,
                     unit = unit,
-                    unitPricePaisa = price.coerceAtLeast(0L)
+                    unitPricePaisa = price.coerceAtLeast(0L),
+                    description = description.trim()
                 )
             )
             addedCount++
             name = ""
+            description = ""
             qtyText = "1"
             priceText = ""
             localErr = null
@@ -606,9 +682,16 @@ fun NewSaleScreen(
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it; localErr = null },
-                        label = { Text(if (isBengali) "পণ্যের নাম *" else "Item Name *") },
+                        label = { Text(if (isBengali) "পণ্য বা সেবার নাম *" else "Item / Service Name *") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("manual_item_name")
+                    )
+                    OutlinedTextField(
+                        value = description,
+                        onValueChange = { description = it },
+                        label = { Text(if (isBengali) "বিবরণ (ঐচ্ছিক)" else "Description (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("manual_item_description")
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
@@ -679,6 +762,7 @@ fun NewSaleScreen(
     editingCartItem?.let { target ->
         var editQtyText by remember(target.localId) { mutableStateOf(MoneyUtil.formatMilliPlain(target.qtyMilli)) }
         var editPriceText by remember(target.localId) { mutableStateOf(MoneyUtil.formatPaisaForInput(target.unitPricePaisa)) }
+        var editDescription by remember(target.localId) { mutableStateOf(target.description) }
         var editUnit by remember(target.localId) { mutableStateOf(target.unit) }
         var editErr by remember { mutableStateOf<String?>(null) }
 
@@ -709,6 +793,13 @@ fun NewSaleScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                    OutlinedTextField(
+                        value = editDescription,
+                        onValueChange = { editDescription = it },
+                        label = { Text(if (isBengali) "বিবরণ (ঐচ্ছিক)" else "Description (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("edit_item_description")
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                         PRODUCT_UNITS.forEach { u ->
                             FilterChip(selected = editUnit == u, onClick = { editUnit = u }, label = { Text(u) })
@@ -732,7 +823,12 @@ fun NewSaleScreen(
                     }
                     val idx = items.indexOfFirst { it.localId == target.localId }
                     if (idx >= 0) {
-                        items[idx] = items[idx].copy(qtyMilli = q, unit = editUnit, unitPricePaisa = pr.coerceAtLeast(0L))
+                        items[idx] = items[idx].copy(
+                            qtyMilli = q,
+                            unit = editUnit,
+                            unitPricePaisa = pr.coerceAtLeast(0L),
+                            description = editDescription.trim()
+                        )
                     }
                     editingCartItem = null
                 }) {

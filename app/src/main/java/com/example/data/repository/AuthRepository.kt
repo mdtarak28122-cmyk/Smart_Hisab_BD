@@ -2,10 +2,12 @@ package com.example.data.repository
 
 import com.example.core.security.SecurityUtil
 import com.example.core.util.DateTimeUtil
+import com.example.data.local.AccountStatus
 import com.example.data.local.AuditLogEntity
 import com.example.data.local.StatsAndAuditDao
 import com.example.data.local.UserDao
 import com.example.data.local.UserEntity
+import com.example.data.local.UserRole
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -27,7 +29,10 @@ enum class AuthErrorReason {
     EMPTY_FIELDS,
     INVALID_EMAIL,
     EMAIL_NOT_FOUND,
-    INVALID_OR_EXPIRED_OTP
+    INVALID_OR_EXPIRED_OTP,
+    ACCOUNT_PENDING_APPROVAL,
+    ACCOUNT_SUSPENDED,
+    ACCOUNT_REVOKED
 }
 
 class AuthRepository(
@@ -40,6 +45,10 @@ class AuthRepository(
     }
 
     fun observeUser(userId: String): Flow<UserEntity?> = userDao.observeById(userId)
+
+    fun observeAllUsers(): Flow<List<UserEntity>> = userDao.observeAllUsers()
+
+    fun observeAllAuditLogs(): Flow<List<AuditLogEntity>> = auditDao.observeAllAuditLogs()
 
     suspend fun getUserById(userId: String): UserEntity? = userDao.getById(userId)
 
@@ -79,16 +88,26 @@ class AuthRepository(
         val recoverySalt = SecurityUtil.generateSalt()
         val recoveryHash = SecurityUtil.hashSecret(recoveryCode, recoverySalt)
 
+        val isFirstAccount = userDao.countUsers() == 0
+        // Security: First local account claims Super Admin; subsequent APK registrations await Super Admin approval.
+        val effectiveRole = if (isFirstAccount) UserRole.SUPER_ADMIN else UserRole.SHOP_ADMIN
+        val effectiveStatus = if (isFirstAccount) AccountStatus.APPROVED else AccountStatus.PENDING
+        val isActive = isFirstAccount
+
         val user = UserEntity(
             id = UUID.randomUUID().toString(),
             username = cleanUsername,
             email = cleanEmail,
             fullName = cleanName,
-            role = role,
+            role = effectiveRole,
             passwordHash = passwordHash,
             passwordSalt = passwordSalt,
             recoveryCodeHash = recoveryHash,
             recoveryCodeSalt = recoverySalt,
+            isActive = isActive,
+            accessStatus = effectiveStatus,
+            approvedBy = if (isFirstAccount) "SYSTEM_BOOTSTRAP" else null,
+            approvedAt = if (isFirstAccount) now else 0L,
             createdAt = now,
             updatedAt = now
         )
@@ -97,10 +116,10 @@ class AuthRepository(
             AuditLogEntity(
                 id = UUID.randomUUID().toString(),
                 actorUserId = user.id,
-                action = "REGISTER",
+                action = if (isFirstAccount) "REGISTER_SUPER_ADMIN" else "REGISTER_PENDING",
                 entityType = "USER",
                 entityId = user.id,
-                summary = "Account registered: ${user.username} (${user.role})",
+                summary = "Account registered: ${user.username} ($effectiveRole / $effectiveStatus)",
                 createdAt = now
             )
         )
@@ -132,7 +151,16 @@ class AuthRepository(
             return@withContext AuthResult.Error(AuthErrorReason.INVALID_CREDENTIALS)
         }
 
+        if (user.role != UserRole.SUPER_ADMIN) {
+            when (user.accessStatus) {
+                AccountStatus.SUSPENDED -> return@withContext AuthResult.Error(AuthErrorReason.ACCOUNT_SUSPENDED)
+                AccountStatus.REVOKED -> return@withContext AuthResult.Error(AuthErrorReason.ACCOUNT_REVOKED)
+                AccountStatus.PENDING -> return@withContext AuthResult.Error(AuthErrorReason.ACCOUNT_PENDING_APPROVAL)
+            }
+        }
+
         userDao.updateLockout(user.id, 0, 0L, now)
+        userDao.updateLastLogin(user.id, now, now)
         auditDao.insertAuditLog(
             AuditLogEntity(
                 id = UUID.randomUUID().toString(),
@@ -140,11 +168,11 @@ class AuthRepository(
                 action = "LOGIN",
                 entityType = "USER",
                 entityId = user.id,
-                summary = "Signed in: ${user.username}",
+                summary = "Signed in: ${user.username} (${user.role})",
                 createdAt = now
             )
         )
-        AuthResult.Success(user.copy(failedAttempts = 0, lockedUntil = 0L))
+        AuthResult.Success(user.copy(failedAttempts = 0, lockedUntil = 0L, lastLoginAt = now))
     }
 
     suspend fun setPin(userId: String, pin: String): AuthResult = withContext(Dispatchers.IO) {
@@ -349,6 +377,129 @@ class AuthRepository(
                 )
             )
             clean
+        }
+    }
+
+    suspend fun setUserAccessStatus(
+        actorUserId: String,
+        targetUserId: String,
+        newStatus: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val actor = userDao.getById(actorUserId) ?: error("Actor not found")
+            require(actor.role == UserRole.SUPER_ADMIN) { "Only Super Admin can change user permissions" }
+            val target = userDao.getById(targetUserId) ?: error("User not found")
+            require(target.id != actorUserId || newStatus == AccountStatus.APPROVED) {
+                "Super Admin cannot suspend or revoke own account"
+            }
+            val now = DateTimeUtil.nowEpochMillis()
+            val isActive = newStatus == AccountStatus.APPROVED
+            userDao.updateAccessStatus(
+                userId = targetUserId,
+                status = newStatus,
+                isActive = isActive,
+                approvedBy = actorUserId,
+                approvedAt = if (isActive) now else target.approvedAt,
+                updatedAt = now
+            )
+            auditDao.insertAuditLog(
+                AuditLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    actorUserId = actorUserId,
+                    action = "USER_ACCESS_$newStatus",
+                    entityType = "USER",
+                    entityId = targetUserId,
+                    summary = "${target.username} access set to $newStatus",
+                    createdAt = now
+                )
+            )
+        }
+    }
+
+    suspend fun setUserRole(
+        actorUserId: String,
+        targetUserId: String,
+        newRole: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val actor = userDao.getById(actorUserId) ?: error("Actor not found")
+            require(actor.role == UserRole.SUPER_ADMIN) { "Only Super Admin can assign roles" }
+            val target = userDao.getById(targetUserId) ?: error("User not found")
+            require(target.id != actorUserId) { "Cannot demote own Super Admin role here" }
+            val now = DateTimeUtil.nowEpochMillis()
+            userDao.updateRole(targetUserId, newRole, now)
+            auditDao.insertAuditLog(
+                AuditLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    actorUserId = actorUserId,
+                    action = "USER_ROLE_CHANGED",
+                    entityType = "USER",
+                    entityId = targetUserId,
+                    summary = "${target.username} role set to $newRole",
+                    createdAt = now
+                )
+            )
+        }
+    }
+
+    suspend fun createApprovedUserBySuperAdmin(
+        actorUserId: String,
+        fullName: String,
+        username: String,
+        email: String?,
+        password: String,
+        role: String = UserRole.SHOP_ADMIN
+    ): Result<Pair<UserEntity, String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val actor = userDao.getById(actorUserId) ?: error("Actor not found")
+            require(actor.role == UserRole.SUPER_ADMIN) { "Only Super Admin can create accounts directly" }
+            val cleanName = fullName.trim()
+            val cleanUsername = username.trim().lowercase()
+            val cleanEmail = email?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+            require(cleanName.isNotEmpty() && cleanUsername.isNotEmpty() && password.length >= 6) {
+                "Fill name, username, and password (min 6 chars)"
+            }
+            require(userDao.findByIdentifier(cleanUsername) == null) { "Username already exists" }
+            if (cleanEmail != null) {
+                require(userDao.findByIdentifier(cleanEmail) == null) { "Email already exists" }
+            }
+            val now = DateTimeUtil.nowEpochMillis()
+            val pSalt = SecurityUtil.generateSalt()
+            val pHash = SecurityUtil.hashSecret(password, pSalt)
+            val recoveryCode = SecurityUtil.generateRecoveryCode()
+            val rSalt = SecurityUtil.generateSalt()
+            val rHash = SecurityUtil.hashSecret(recoveryCode, rSalt)
+
+            val newUser = UserEntity(
+                id = UUID.randomUUID().toString(),
+                username = cleanUsername,
+                email = cleanEmail,
+                fullName = cleanName,
+                role = role,
+                passwordHash = pHash,
+                passwordSalt = pSalt,
+                recoveryCodeHash = rHash,
+                recoveryCodeSalt = rSalt,
+                isActive = true,
+                accessStatus = AccountStatus.APPROVED,
+                approvedBy = actorUserId,
+                approvedAt = now,
+                createdAt = now,
+                updatedAt = now
+            )
+            userDao.insert(newUser)
+            auditDao.insertAuditLog(
+                AuditLogEntity(
+                    id = UUID.randomUUID().toString(),
+                    actorUserId = actorUserId,
+                    action = "SUPER_ADMIN_CREATE_USER",
+                    entityType = "USER",
+                    entityId = newUser.id,
+                    summary = "Created approved account: ${newUser.username} ($role)",
+                    createdAt = now
+                )
+            )
+            newUser to recoveryCode
         }
     }
 }

@@ -52,6 +52,7 @@ import com.example.data.local.ShopEntity
 import com.example.ui.components.MainTab
 import com.example.ui.components.SmartHisabBottomBar
 import com.example.ui.components.SmartHisabNavigationRail
+import com.example.ui.screens.AccessRestrictedScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CustomerDetailScreen
 import com.example.ui.screens.CustomerFormScreen
@@ -67,6 +68,7 @@ import com.example.ui.screens.ReceiptPreviewScreen
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.ShopSetupScreen
+import com.example.ui.screens.SuperAdminScreen
 import com.example.ui.screens.SuppliersScreen
 import com.example.ui.screens.ToolTab
 import com.example.ui.screens.ToolsHubScreen
@@ -88,6 +90,7 @@ private sealed interface SubScreen {
     data object Suppliers : SubScreen
     data object Finance : SubScreen
     data object Reports : SubScreen
+    data object SuperAdmin : SubScreen
     data class Tools(val tab: ToolTab) : SubScreen
 }
 
@@ -143,6 +146,16 @@ private fun SmartHisabRoot(vm: AppViewModel, opsVm: OperationsViewModel) {
                         onResetPassword = vm::resetPassword,
                         onRequestEmailResetOtp = vm::requestEmailResetOtp,
                         onResetPasswordWithEmailOtp = vm::resetPasswordWithEmailOtp
+                    )
+                }
+
+                is SessionState.AccessRestricted -> {
+                    AccessRestrictedScreen(
+                        user = state.user,
+                        status = state.status,
+                        isShopBlocked = state.isShopBlocked,
+                        isBengali = strings.isBengali,
+                        onLogout = vm::logout
                     )
                 }
 
@@ -245,6 +258,8 @@ private fun MainWorkspace(
     val metrics by vm.dashboardMetrics.collectAsStateWithLifecycle()
     val userShops by vm.userShops.collectAsStateWithLifecycle()
     val allShopsAdmin by vm.allShopsForAdmin.collectAsStateWithLifecycle()
+    val allUsersAdmin by vm.allUsersForAdmin.collectAsStateWithLifecycle()
+    val allAuditLogsAdmin by vm.allAuditLogsForAdmin.collectAsStateWithLifecycle()
     val auditLogs by vm.auditLogs.collectAsStateWithLifecycle()
     val backups by vm.backups.collectAsStateWithLifecycle()
 
@@ -384,6 +399,19 @@ private fun MainWorkspace(
                 products = products,
                 currencySymbol = state.activeShop.currencySymbol,
                 isBengali = strings.isBengali,
+                shopCategory = state.activeShop.category,
+                onLoadTarekServices = {
+                    opsVm.loadTarekComputerPresetServices { res ->
+                        res.onSuccess { count ->
+                            vm.showMessage(
+                                if (strings.isBengali) "$count টি TAREK COMPUTER BD সেবা যুক্ত হয়েছে"
+                                else "Loaded $count TAREK COMPUTER BD services"
+                            )
+                        }.onFailure {
+                            vm.showMessage(it.localizedMessage ?: "Error", isError = true)
+                        }
+                    }
+                },
                 onBack = { subScreen = SubScreen.None },
                 onQuickAddCustomer = { subScreen = SubScreen.CustomerForm(null) },
                 onSaveSale = { customer, items, discount, charges, splits, notes, onResult ->
@@ -416,6 +444,13 @@ private fun MainWorkspace(
                         }
                     }
                 },
+                onPrintPdf = { format ->
+                    opsVm.exportReceiptPdf(context, sub.receipt, format, strings.isBengali, null, shareAfter = false, printAfter = true) { res ->
+                        res.onFailure {
+                            vm.showMessage(it.localizedMessage ?: "Print failed", isError = true)
+                        }
+                    }
+                },
                 onCancelSale = { saleId, reason ->
                     opsVm.cancelSale(saleId, reason) { res ->
                         res.onSuccess {
@@ -435,6 +470,18 @@ private fun MainWorkspace(
                 products = products,
                 currencySymbol = state.activeShop.currencySymbol,
                 isBengali = strings.isBengali,
+                onLoadTarekServices = {
+                    opsVm.loadTarekComputerPresetServices { res ->
+                        res.onSuccess { count ->
+                            vm.showMessage(
+                                if (strings.isBengali) "$count টি TAREK COMPUTER BD সেবা যুক্ত হয়েছে"
+                                else "Loaded $count TAREK COMPUTER BD services"
+                            )
+                        }.onFailure {
+                            vm.showMessage(it.localizedMessage ?: "Error", isError = true)
+                        }
+                    }
+                },
                 onBack = { subScreen = SubScreen.None },
                 onSaveProduct = { form, existing ->
                     opsVm.saveProduct(form, existing) { res ->
@@ -599,6 +646,23 @@ private fun MainWorkspace(
             return
         }
 
+        SubScreen.SuperAdmin -> {
+            SuperAdminScreen(
+                currentUser = state.user,
+                allUsers = allUsersAdmin,
+                allShops = allShopsAdmin,
+                allAuditLogs = allAuditLogsAdmin,
+                isBengali = strings.isBengali,
+                onBack = { subScreen = SubScreen.None },
+                onSetUserAccessStatus = vm::setUserAccessStatus,
+                onSetUserRole = vm::setUserRole,
+                onCreateApprovedUser = vm::createApprovedUser,
+                onUpdateShopPermissions = vm::updateShopPermissions,
+                onMessage = vm::showMessage
+            )
+            return
+        }
+
         SubScreen.None -> Unit
     }
 
@@ -727,6 +791,7 @@ private fun MainWorkspace(
                             onSetThemeMode = vm::setThemeMode,
                             onOpenEmployees = { subScreen = SubScreen.Tools(ToolTab.EMPLOYEES) },
                             onOpenAlerts = { subScreen = SubScreen.Tools(ToolTab.ALERTS) },
+                            onOpenSuperAdmin = { subScreen = SubScreen.SuperAdmin },
                             onUpdateEmail = { newEmail, onDone ->
                                 vm.updateUserEmail(newEmail) { res ->
                                     if (res.isSuccess) vm.showMessage(strings.saveSuccess)

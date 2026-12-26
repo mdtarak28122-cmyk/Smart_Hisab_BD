@@ -12,6 +12,20 @@ object UserRole {
     const val SHOP_ADMIN = "SHOP_ADMIN"
 }
 
+object AccountStatus {
+    const val PENDING = "PENDING"
+    const val APPROVED = "APPROVED"
+    const val SUSPENDED = "SUSPENDED"
+    const val REVOKED = "REVOKED"
+}
+
+object ShopAccessStatus {
+    const val ACTIVE = "ACTIVE"
+    const val PENDING = "PENDING"
+    const val SUSPENDED = "SUSPENDED"
+    const val BLOCKED = "BLOCKED"
+}
+
 object SyncStatus {
     const val LOCAL_ONLY = "LOCAL_ONLY"
     const val PENDING = "PENDING"
@@ -46,6 +60,10 @@ data class UserEntity(
     @ColumnInfo(name = "failed_attempts") val failedAttempts: Int = 0,
     @ColumnInfo(name = "locked_until") val lockedUntil: Long = 0L,
     @ColumnInfo(name = "is_active") val isActive: Boolean = true,
+    @ColumnInfo(name = "access_status") val accessStatus: String = AccountStatus.APPROVED,
+    @ColumnInfo(name = "approved_by") val approvedBy: String? = null,
+    @ColumnInfo(name = "approved_at") val approvedAt: Long = 0L,
+    @ColumnInfo(name = "last_login_at") val lastLoginAt: Long = 0L,
     @ColumnInfo(name = "created_at") val createdAt: Long = DateTimeUtil.nowEpochMillis(),
     @ColumnInfo(name = "updated_at") val updatedAt: Long = DateTimeUtil.nowEpochMillis(),
     @ColumnInfo(name = "sync_status") val syncStatus: String = SyncStatus.LOCAL_ONLY
@@ -71,6 +89,12 @@ data class ShopEntity(
     @ColumnInfo(name = "owner_photo_path") val ownerPhotoPath: String? = null,
     @ColumnInfo(name = "signature_path") val signaturePath: String? = null,
     val category: String = "GROCERY",
+    @ColumnInfo(name = "custom_category_label") val customCategoryLabel: String? = null,
+    @ColumnInfo(name = "receipt_template") val receiptTemplate: String = "MODERN",
+    @ColumnInfo(name = "terms_and_conditions") val termsAndConditions: String? = null,
+    @ColumnInfo(name = "access_status") val accessStatus: String = ShopAccessStatus.ACTIVE,
+    @ColumnInfo(name = "max_products_limit") val maxProductsLimit: Int = 5000,
+    @ColumnInfo(name = "allow_custom_receipt") val allowCustomReceipt: Boolean = true,
     @ColumnInfo(name = "footer_message") val footerMessage: String? = null,
     @ColumnInfo(name = "business_description") val businessDescription: String? = null,
     val currency: String = "BDT",

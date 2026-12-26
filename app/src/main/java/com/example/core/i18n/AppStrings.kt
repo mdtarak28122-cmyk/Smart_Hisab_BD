@@ -526,6 +526,9 @@ data class ShopCategoryOption(val key: String, val bn: String, val en: String) {
 }
 
 val shopCategories = listOf(
+    ShopCategoryOption("COMPUTER_ONLINE", "কম্পিউটার ও অনলাইন সার্ভিস সেন্টার", "Computer & Online Service Center"),
+    ShopCategoryOption("PHOTOCOPY_PRINTING", "ফটোকপি ও প্রিন্টিং দোকান", "Photocopy & Printing"),
+    ShopCategoryOption("MOBILE_ELECTRONICS", "মোবাইল ও ইলেকট্রনিক্স দোকান", "Mobile & Electronics"),
     ShopCategoryOption("GROCERY", "মুদি দোকান", "Grocery Store"),
     ShopCategoryOption("CLOTHING", "পোশাকের দোকান", "Clothing Store"),
     ShopCategoryOption("PHARMACY", "ফার্মেসি", "Pharmacy"),
@@ -536,5 +539,5 @@ val shopCategories = listOf(
     ShopCategoryOption("RETAIL", "খুচরা ব্যবসা", "Retail"),
     ShopCategoryOption("ONLINE", "অনলাইন শপ", "Online Shop"),
     ShopCategoryOption("GENERAL", "জেনারেল স্টোর", "General Store"),
-    ShopCategoryOption("OTHER", "অন্যান্য", "Other")
+    ShopCategoryOption("OTHER", "অন্যান্য ব্যবসা প্রতিষ্ঠান", "Other Business")
 )

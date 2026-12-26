@@ -95,6 +95,7 @@ fun SettingsScreen(
     onSetThemeMode: (ThemeMode) -> Unit,
     onOpenEmployees: () -> Unit = {},
     onOpenAlerts: () -> Unit = {},
+    onOpenSuperAdmin: () -> Unit = {},
     onUpdateEmail: (String, (Result<String>) -> Unit) -> Unit = { _, _ -> },
     onLogout: () -> Unit,
     modifier: Modifier = Modifier
@@ -227,7 +228,7 @@ fun SettingsScreen(
             }
         }
 
-        // Super Admin Directory
+        // Super Admin Control Panel & Directory
         if (user.role == UserRole.SUPER_ADMIN) {
             item {
                 SectionHeader(title = strings.adminSection)
@@ -235,6 +236,17 @@ fun SettingsScreen(
                 SettingsGroupCard {
                     SettingsRowItem(
                         icon = Icons.Outlined.AdminPanelSettings,
+                        title = if (strings.isBengali) "সুপার অ্যাডমিন কন্ট্রোল প্যানেল" else "Super Admin Control Panel",
+                        subtitle = if (strings.isBengali)
+                            "ব্যবহারকারী অনুমোদন, দোকান নিয়ন্ত্রণ ও অ্যাক্টিভিটি লগ"
+                        else
+                            "User approvals, shop access control & activity logs",
+                        onClick = onOpenSuperAdmin,
+                        testTag = "settings_super_admin_panel"
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    SettingsRowItem(
+                        icon = Icons.Outlined.Store,
                         title = strings.superAdminDirectory,
                         subtitle = "${DateTimeUtil.localizeDigits(allShopsForAdmin.size.toString(), strings.isBengali)} registered",
                         onClick = { showAdminDirDialog = true },

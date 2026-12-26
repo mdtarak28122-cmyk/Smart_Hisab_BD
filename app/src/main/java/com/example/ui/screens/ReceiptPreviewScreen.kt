@@ -29,6 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Undo
 import androidx.compose.material3.AlertDialog
@@ -65,6 +66,7 @@ import com.example.core.pdf.ReceiptFormat
 import com.example.core.util.DateTimeUtil
 import com.example.core.util.MoneyUtil
 import com.example.core.util.QrCodeGenerator
+import com.example.core.util.ShopPresetCatalog
 import com.example.data.local.ReceiptEntity
 import com.example.ui.components.LocalImageOrInitials
 import com.example.ui.components.StatusPill
@@ -78,6 +80,7 @@ fun ReceiptPreviewScreen(
     isBengali: Boolean,
     onBack: () -> Unit,
     onExportPdf: (ReceiptFormat, android.net.Uri?, shareAfter: Boolean) -> Unit,
+    onPrintPdf: ((ReceiptFormat) -> Unit)? = null,
     onCancelSale: ((saleId: String, reason: String) -> Unit)? = null
 ) {
     BackHandler(onBack = onBack)
@@ -167,13 +170,27 @@ fun ReceiptPreviewScreen(
                         color = MaterialTheme.colorScheme.primary,
                         textAlign = TextAlign.Center
                     )
+                    shopJson.optString("customCategoryLabel").takeIf { it.isNotBlank() }?.let {
+                        Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                    }
                     shopJson.optString("address").takeIf { it.isNotBlank() }?.let {
                         Text(it, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                     }
-                    shopJson.optString("primaryPhone").takeIf { it.isNotBlank() }?.let {
-                        Text(it, style = MaterialTheme.typography.bodySmall)
+                    val phones = listOfNotNull(
+                        shopJson.optString("primaryPhone").takeIf { it.isNotBlank() },
+                        shopJson.optString("altPhone").takeIf { it.isNotBlank() }
+                    ).joinToString(" • ")
+                    if (phones.isNotBlank()) {
+                        Text(phones, style = MaterialTheme.typography.bodySmall)
                     }
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
+                    val templateKey = shopJson.optString("receiptTemplate", ShopPresetCatalog.TEMPLATE_MODERN)
+                    Text(
+                        text = ShopPresetCatalog.receiptHeading(templateKey, receiptType, isBengali),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.height(6.dp))
                     StatusPill(
                         text = payload.optString("paymentStatus", "PAID"),
                         containerColor = if (payload.optLong("duePaisa", 0L) > 0L) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer,
@@ -208,6 +225,15 @@ fun ReceiptPreviewScreen(
                                 "${DateTimeUtil.localizeDigits((i + 1).toString(), isBengali)}. ${obj.optString("productName")} ($qtyStr ${obj.optString("unit")})",
                                 MoneyUtil.formatBdt(obj.optLong("totalPaisa"), isBengali, currency)
                             )
+                            val desc = obj.optString("description", "").trim()
+                            if (desc.isNotBlank()) {
+                                Text(
+                                    text = "   $desc",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp)
+                                )
+                            }
                         }
                         Spacer(Modifier.height(8.dp))
                         HorizontalDivider()
@@ -218,8 +244,34 @@ fun ReceiptPreviewScreen(
                         val charges = payload.optLong("chargesPaisa")
                         if (charges > 0L) ReceiptLine(if (isBengali) "চার্জ" else "Charges", MoneyUtil.formatBdt(charges, isBengali, currency))
                         ReceiptLine(if (isBengali) "সর্বমোট" else "Grand Total", MoneyUtil.formatBdt(payload.optLong("grandTotalPaisa"), isBengali, currency), bold = true)
-                        ReceiptLine(if (isBengali) "পরিশোধিত" else "Paid", MoneyUtil.formatBdt(payload.optLong("paidPaisa"), isBengali, currency))
+                        val tendered = payload.optLong("tenderedPaisa", payload.optLong("paidPaisa"))
+                        val changeReturn = payload.optLong("changeReturnPaisa", 0L)
+                        ReceiptLine(
+                            if (isBengali) "পরিশোধিত" else "Paid",
+                            MoneyUtil.formatBdt(if (changeReturn > 0L) tendered else payload.optLong("paidPaisa"), isBengali, currency)
+                        )
+                        if (changeReturn > 0L) {
+                            ReceiptLine(
+                                if (isBengali) "ফেরত টাকা" else "Change Return",
+                                MoneyUtil.formatBdt(changeReturn, isBengali, currency),
+                                bold = true
+                            )
+                        }
                         ReceiptLine(if (isBengali) "বাকি" else "Due", MoneyUtil.formatBdt(payload.optLong("duePaisa"), isBengali, currency), bold = true)
+                        val payMethods = payload.optJSONArray("payments") ?: JSONArray()
+                        if (payMethods.length() > 0) {
+                            val summary = (0 until payMethods.length()).joinToString(", ") { idx ->
+                                val pm = payMethods.getJSONObject(idx)
+                                "${pm.optString("method")}: ${MoneyUtil.formatBdt(pm.optLong("amountPaisa"), isBengali, currency)}"
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "${if (isBengali) "পেমেন্ট মাধ্যম" else "Payment"}: $summary",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
 
                     // Dedicated Square QR Scan Box
@@ -257,7 +309,16 @@ fun ReceiptPreviewScreen(
                         }
                     }
 
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(10.dp))
+                    shopJson.optString("termsAndConditions").takeIf { it.isNotBlank() }?.let { terms ->
+                        Text(
+                            text = terms,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(bottom = 6.dp)
+                        )
+                    }
                     Text(
                         text = shopJson.optString("footerMessage", "Thank you!"),
                         style = MaterialTheme.typography.bodySmall,
@@ -268,24 +329,35 @@ fun ReceiptPreviewScreen(
             }
 
             Spacer(Modifier.height(16.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
                 Button(
                     onClick = { pdfSaver.launch("${receipt.receiptNumber}_${format.name}.pdf") },
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f).height(48.dp).testTag("download_receipt_pdf")
                 ) {
-                    Icon(Icons.Outlined.Download, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (isBengali) "PDF ডাউনলোড" else "Save PDF")
+                    Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (isBengali) "PDF" else "Save PDF")
                 }
                 OutlinedButton(
                     onClick = { onExportPdf(format, null, true) },
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f).height(48.dp).testTag("share_receipt_pdf")
                 ) {
-                    Icon(Icons.Outlined.Share, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (isBengali) "শেয়ার / WhatsApp" else "Share PDF")
+                    Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (isBengali) "শেয়ার" else "Share")
+                }
+                if (onPrintPdf != null) {
+                    OutlinedButton(
+                        onClick = { onPrintPdf(format) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("print_receipt_pdf")
+                    ) {
+                        Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (isBengali) "প্রিন্ট" else "Print")
+                    }
                 }
             }
 

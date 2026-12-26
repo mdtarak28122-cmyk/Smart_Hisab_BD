@@ -9,9 +9,11 @@ import com.example.AppContainer
 import com.example.core.i18n.AppLanguage
 import com.example.core.util.DateTimeUtil
 import com.example.data.local.AccountEntity
+import com.example.data.local.AccountStatus
 import com.example.data.local.AuditLogEntity
 import com.example.data.local.BackupRecordEntity
 import com.example.data.local.CustomerEntity
+import com.example.data.local.ShopAccessStatus
 import com.example.data.local.ShopEntity
 import com.example.data.local.SmartHisabDatabase
 import com.example.data.local.UserEntity
@@ -39,6 +41,7 @@ import kotlinx.coroutines.launch
 sealed interface SessionState {
     data object Loading : SessionState
     data object SignedOut : SessionState
+    data class AccessRestricted(val user: UserEntity, val status: String, val isShopBlocked: Boolean = false) : SessionState
     data class PinLocked(val user: UserEntity) : SessionState
     data class NeedsShopSetup(val user: UserEntity) : SessionState
     data class Ready(val user: UserEntity, val activeShop: ShopEntity) : SessionState
@@ -112,6 +115,14 @@ class AppViewModel(
         if (user?.role == UserRole.SUPER_ADMIN) shopRepo.observeAllShops() else flowOf(emptyList())
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val allUsersForAdmin: StateFlow<List<UserEntity>> = currentUser.flatMapLatest { user ->
+        if (user?.role == UserRole.SUPER_ADMIN) authRepo.observeAllUsers() else flowOf(emptyList())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allAuditLogsForAdmin: StateFlow<List<AuditLogEntity>> = currentUser.flatMapLatest { user ->
+        if (user?.role == UserRole.SUPER_ADMIN) authRepo.observeAllAuditLogs() else flowOf(emptyList())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val sessionState: StateFlow<SessionState> = combine(
         _initialized,
         currentUser,
@@ -122,11 +133,17 @@ class AppViewModel(
         when {
             !initialized -> SessionState.Loading
             user == null -> SessionState.SignedOut
+            user.role != UserRole.SUPER_ADMIN && user.accessStatus != AccountStatus.APPROVED ->
+                SessionState.AccessRestricted(user, user.accessStatus)
             !unlocked && !user.pinHash.isNullOrBlank() -> SessionState.PinLocked(user)
             shops.isEmpty() -> SessionState.NeedsShopSetup(user)
             else -> {
                 val active = shops.firstOrNull { it.shopId == requestedShopId } ?: shops.first()
-                SessionState.Ready(user, active)
+                if (user.role != UserRole.SUPER_ADMIN && active.accessStatus in listOf(ShopAccessStatus.SUSPENDED, ShopAccessStatus.BLOCKED, ShopAccessStatus.PENDING)) {
+                    SessionState.AccessRestricted(user, active.accessStatus, isShopBlocked = true)
+                } else {
+                    SessionState.Ready(user, active)
+                }
             }
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, SessionState.Loading)
@@ -453,6 +470,55 @@ class AppViewModel(
                 targetUri = uri,
                 accountEmail = ready.user.email
             )
+            onDone(res)
+        }
+    }
+
+    fun setUserAccessStatus(targetUserId: String, status: String, onDone: (Result<Unit>) -> Unit) {
+        val actorId = currentUser.value?.id ?: return
+        viewModelScope.launch {
+            val res = authRepo.setUserAccessStatus(actorId, targetUserId, status)
+            onDone(res)
+        }
+    }
+
+    fun setUserRole(targetUserId: String, role: String, onDone: (Result<Unit>) -> Unit) {
+        val actorId = currentUser.value?.id ?: return
+        viewModelScope.launch {
+            val res = authRepo.setUserRole(actorId, targetUserId, role)
+            onDone(res)
+        }
+    }
+
+    fun createApprovedUser(
+        fullName: String,
+        username: String,
+        email: String,
+        password: String,
+        role: String,
+        onDone: (Result<Pair<UserEntity, String>>) -> Unit
+    ) {
+        val actorId = currentUser.value?.id ?: return
+        viewModelScope.launch {
+            val res = authRepo.createApprovedUserBySuperAdmin(actorId, fullName, username, email, password, role)
+            onDone(res)
+        }
+    }
+
+    fun updateShopPermissions(
+        shopId: String,
+        status: String,
+        allowCustomReceipt: Boolean,
+        maxProductsLimit: Int,
+        onDone: (Result<Unit>) -> Unit
+    ) {
+        val actor = currentUser.value ?: return
+        if (actor.role != UserRole.SUPER_ADMIN) {
+            onDone(Result.failure(IllegalStateException("Super Admin required")))
+            return
+        }
+        viewModelScope.launch {
+            val res = shopRepo.updateShopPermissions(actor.id, shopId, status, allowCustomReceipt, maxProductsLimit)
             onDone(res)
         }
     }

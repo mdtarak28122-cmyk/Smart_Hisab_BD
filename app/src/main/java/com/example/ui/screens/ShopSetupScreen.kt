@@ -28,11 +28,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Email
+import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Phone
+import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Store
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -61,6 +64,7 @@ import com.example.R
 import com.example.core.i18n.Strings
 import com.example.core.i18n.shopCategories
 import com.example.core.util.MediaStorageUtil
+import com.example.core.util.ShopPresetCatalog
 import com.example.data.local.ShopEntity
 import com.example.data.repository.ShopFormData
 import com.example.ui.components.DrawableArtBanner
@@ -94,6 +98,16 @@ fun ShopSetupScreen(
     var address by rememberSaveable { mutableStateOf(existingShop?.address ?: "") }
     var email by rememberSaveable { mutableStateOf(existingShop?.email ?: "") }
     var category by rememberSaveable { mutableStateOf(existingShop?.category ?: "GROCERY") }
+    var customCategoryLabel by rememberSaveable { mutableStateOf(existingShop?.customCategoryLabel ?: "") }
+    var receiptTemplate by rememberSaveable {
+        mutableStateOf(existingShop?.receiptTemplate ?: ShopPresetCatalog.TEMPLATE_MODERN)
+    }
+    var termsAndConditions by rememberSaveable {
+        mutableStateOf(
+            existingShop?.termsAndConditions
+                ?: ShopPresetCatalog.defaultTermsForCategory(category, strings.isBengali)
+        )
+    }
     var footerMessage by rememberSaveable {
         mutableStateOf(
             existingShop?.footerMessage
@@ -101,6 +115,7 @@ fun ShopSetupScreen(
         )
     }
     var description by rememberSaveable { mutableStateOf(existingShop?.businessDescription ?: "") }
+    val canEditReceiptTemplate = existingShop?.allowCustomReceipt ?: true
     var logoPath by rememberSaveable { mutableStateOf(existingShop?.logoPath) }
     var ownerPhotoPath by rememberSaveable { mutableStateOf(existingShop?.ownerPhotoPath) }
     var signaturePath by rememberSaveable { mutableStateOf(existingShop?.signaturePath) }
@@ -323,6 +338,33 @@ fun ShopSetupScreen(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = {
+                        if (shopName.isBlank()) shopName = "TAREK COMPUTER BD"
+                        category = "COMPUTER_ONLINE"
+                        customCategoryLabel = if (strings.isBengali) "কম্পিউটার ও অনলাইন সার্ভিস সেন্টার" else "Computer & Online Service Center"
+                        if (canEditReceiptTemplate) receiptTemplate = ShopPresetCatalog.TEMPLATE_SERVICE_DETAILED
+                        footerMessage = ShopPresetCatalog.defaultFooterForCategory("COMPUTER_ONLINE", strings.isBengali)
+                        termsAndConditions = ShopPresetCatalog.defaultTermsForCategory("COMPUTER_ONLINE", strings.isBengali)
+                        if (description.isBlank()) {
+                            description = if (strings.isBengali) {
+                                "অনলাইন আবেদন, চাকরির/ভর্তি আবেদন, ফটোকপি, ছবি প্রিন্ট, স্ক্যান, কম্পোজ ও ডিজিটাল সেবা"
+                            } else {
+                                "Online applications, job/admission forms, photocopy, photo print, scan, compose & digital services"
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("preset_tarek_computer_button")
+                ) {
+                    Icon(Icons.Outlined.ReceiptLong, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(8.dp))
+                    Text(
+                        if (strings.isBengali) "TAREK COMPUTER BD প্রিসেট প্রয়োগ করুন"
+                        else "Apply TAREK COMPUTER BD Preset"
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -330,9 +372,67 @@ fun ShopSetupScreen(
                     shopCategories.forEach { cat ->
                         FilterChip(
                             selected = category == cat.key,
-                            onClick = { category = cat.key },
+                            onClick = {
+                                category = cat.key
+                                if (canEditReceiptTemplate) {
+                                    receiptTemplate = ShopPresetCatalog.templateForCategory(cat.key)
+                                }
+                                if (termsAndConditions.isBlank() || existingShop == null) {
+                                    termsAndConditions = ShopPresetCatalog.defaultTermsForCategory(cat.key, strings.isBengali)
+                                }
+                                if (footerMessage.isBlank() || existingShop == null) {
+                                    footerMessage = ShopPresetCatalog.defaultFooterForCategory(cat.key, strings.isBengali)
+                                }
+                            },
                             label = { Text(cat.label(strings.isBengali)) },
                             modifier = Modifier.testTag("shop_cat_${cat.key}")
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = customCategoryLabel,
+                    onValueChange = { customCategoryLabel = it },
+                    label = {
+                        Text(
+                            if (strings.isBengali) "কাস্টম ব্যবসার ধরন / সাব-হেডিং (ঐচ্ছিক)"
+                            else "Custom Business Type / Subtitle (Optional)"
+                        )
+                    },
+                    shape = MaterialTheme.shapes.small,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("shop_custom_category_input")
+                )
+
+                Spacer(Modifier.height(12.dp))
+
+                Text(
+                    text = if (strings.isBengali) "রশিদের ডিজাইন / টেমপ্লেট" else "Receipt Design Template",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (!canEditReceiptTemplate) {
+                    Text(
+                        text = if (strings.isBengali) "Super Admin কর্তৃক রশিদ টেমপ্লেট লক করা আছে।"
+                        else "Receipt template locked by Super Admin.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    ShopPresetCatalog.receiptTemplates.forEach { tpl ->
+                        FilterChip(
+                            selected = receiptTemplate == tpl.key,
+                            enabled = canEditReceiptTemplate,
+                            onClick = { receiptTemplate = tpl.key },
+                            label = { Text(tpl.label(strings.isBengali)) },
+                            modifier = Modifier.testTag("receipt_tpl_${tpl.key}")
                         )
                     }
                 }
@@ -347,6 +447,18 @@ fun ShopSetupScreen(
                     shape = MaterialTheme.shapes.small,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("shop_footer_input")
+                )
+
+                Spacer(Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = termsAndConditions,
+                    onValueChange = { termsAndConditions = it },
+                    label = { Text(if (strings.isBengali) "রশিদের শর্তাবলি (Terms & Conditions)" else "Receipt Terms & Conditions") },
+                    leadingIcon = { Icon(Icons.Outlined.Gavel, contentDescription = null) },
+                    shape = MaterialTheme.shapes.small,
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth().testTag("shop_terms_input")
                 )
 
                 Spacer(Modifier.height(10.dp))
@@ -391,6 +503,9 @@ fun ShopSetupScreen(
                                 ownerPhotoPath = ownerPhotoPath,
                                 signaturePath = signaturePath,
                                 category = category,
+                                customCategoryLabel = customCategoryLabel,
+                                receiptTemplate = receiptTemplate,
+                                termsAndConditions = termsAndConditions,
                                 footerMessage = footerMessage,
                                 businessDescription = description
                             )

@@ -44,6 +44,25 @@ interface UserDao {
 
     @Query("UPDATE users SET reset_otp_attempts = :attempts, updated_at = :updatedAt WHERE id = :userId")
     suspend fun updateResetOtpAttempts(userId: String, attempts: Int, updatedAt: Long)
+
+    @Query("SELECT * FROM users ORDER BY created_at ASC")
+    fun observeAllUsers(): Flow<List<UserEntity>>
+
+    @Query("UPDATE users SET access_status = :status, is_active = :isActive, approved_by = :approvedBy, approved_at = :approvedAt, updated_at = :updatedAt WHERE id = :userId")
+    suspend fun updateAccessStatus(
+        userId: String,
+        status: String,
+        isActive: Boolean,
+        approvedBy: String?,
+        approvedAt: Long,
+        updatedAt: Long
+    )
+
+    @Query("UPDATE users SET role = :role, updated_at = :updatedAt WHERE id = :userId")
+    suspend fun updateRole(userId: String, role: String, updatedAt: Long)
+
+    @Query("UPDATE users SET last_login_at = :lastLoginAt, updated_at = :updatedAt WHERE id = :userId")
+    suspend fun updateLastLogin(userId: String, lastLoginAt: Long, updatedAt: Long)
 }
 
 @Dao
@@ -87,6 +106,15 @@ interface ShopDao {
 
     @Query("SELECT COUNT(*) FROM shop_members WHERE shop_id = :shopId")
     suspend fun countMembers(shopId: String): Int
+
+    @Query("UPDATE shops SET access_status = :status, allow_custom_receipt = :allowCustomReceipt, max_products_limit = :maxProductsLimit, updated_at = :updatedAt WHERE shop_id = :shopId")
+    suspend fun updateShopPermissions(
+        shopId: String,
+        status: String,
+        allowCustomReceipt: Boolean,
+        maxProductsLimit: Int,
+        updatedAt: Long
+    )
 }
 
 @Dao
@@ -180,6 +208,9 @@ interface StatsAndAuditDao {
 
     @Query("SELECT * FROM audit_logs WHERE shop_id = :shopId OR shop_id IS NULL ORDER BY created_at DESC LIMIT 80")
     fun observeAuditLogs(shopId: String): Flow<List<AuditLogEntity>>
+
+    @Query("SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 200")
+    fun observeAllAuditLogs(): Flow<List<AuditLogEntity>>
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertAuditLog(log: AuditLogEntity)

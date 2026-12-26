@@ -34,7 +34,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         BackupRecordEntity::class,
         AppSettingEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class SmartHisabDatabase : RoomDatabase() {
@@ -73,6 +73,25 @@ abstract class SmartHisabDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Safe, non-destructive migration from schema v2 -> v3.
+         * Adds dynamic shop receipt templates, terms & conditions, and Super Admin access control fields.
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE users ADD COLUMN access_status TEXT NOT NULL DEFAULT 'APPROVED'")
+                db.execSQL("ALTER TABLE users ADD COLUMN approved_by TEXT")
+                db.execSQL("ALTER TABLE users ADD COLUMN approved_at INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE users ADD COLUMN last_login_at INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE shops ADD COLUMN custom_category_label TEXT")
+                db.execSQL("ALTER TABLE shops ADD COLUMN receipt_template TEXT NOT NULL DEFAULT 'MODERN'")
+                db.execSQL("ALTER TABLE shops ADD COLUMN terms_and_conditions TEXT")
+                db.execSQL("ALTER TABLE shops ADD COLUMN access_status TEXT NOT NULL DEFAULT 'ACTIVE'")
+                db.execSQL("ALTER TABLE shops ADD COLUMN max_products_limit INTEGER NOT NULL DEFAULT 5000")
+                db.execSQL("ALTER TABLE shops ADD COLUMN allow_custom_receipt INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
         @Volatile
         private var INSTANCE: SmartHisabDatabase? = null
 
@@ -83,7 +102,7 @@ abstract class SmartHisabDatabase : RoomDatabase() {
                     SmartHisabDatabase::class.java,
                     DB_NAME
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

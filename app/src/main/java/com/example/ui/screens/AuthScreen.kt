@@ -137,6 +137,12 @@ fun AuthScreen(
                 if (strings.isBengali) "এই ইমেইল দিয়ে কোনো অ্যাকাউন্ট পাওয়া যায়নি।" else "No account found with this email."
             AuthErrorReason.INVALID_OR_EXPIRED_OTP ->
                 if (strings.isBengali) "OTP সঠিক নয় বা মেয়াদ শেষ হয়ে গেছে (১০ মিনিট)।" else "Invalid or expired OTP (10 min limit)."
+            AuthErrorReason.ACCOUNT_PENDING_APPROVAL ->
+                if (strings.isBengali) "আপনার অ্যাকাউন্টটি সুপার অ্যাডমিনের অনুমোদনের অপেক্ষায় রয়েছে।" else "Your account is awaiting Super Admin approval."
+            AuthErrorReason.ACCOUNT_SUSPENDED ->
+                if (strings.isBengali) "সুপার অ্যাডমিন আপনার অ্যাকাউন্ট সাময়িকভাবে স্থগিত করেছেন।" else "Your account has been suspended by Super Admin."
+            AuthErrorReason.ACCOUNT_REVOKED ->
+                if (strings.isBengali) "আপনার অ্যাপ ব্যবহারের অনুমতি বাতিল করা হয়েছে।" else "Your access permission has been revoked."
         }
         is AuthResult.Success -> null
     }
@@ -328,6 +334,22 @@ fun AuthScreen(
                                         modifier = Modifier.testTag("role_super_admin_chip")
                                     )
                                 }
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = if (!hasAnyUser) {
+                                        if (strings.isBengali)
+                                            "প্রথম নিবন্ধিত অ্যাকাউন্টটি স্বয়ংক্রিয়ভাবে সুপার অ্যাডমিন (অনুমোদিত) হিসেবে তৈরি হবে।"
+                                        else
+                                            "The first registered account automatically becomes Super Admin (Approved)."
+                                    } else {
+                                        if (strings.isBengali)
+                                            "নতুন অ্যাকাউন্টগুলো পেন্ডিং অবস্থায় তৈরি হবে — সুপার অ্যাডমিন অনুমোদন দিলে তবেই ব্যবহার করা যাবে।"
+                                        else
+                                            "New accounts start as Pending until approved by the Super Admin."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
 

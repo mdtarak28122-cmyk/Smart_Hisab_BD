@@ -62,7 +62,7 @@ import com.example.data.repository.ProductFormData
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.StatusPill
 
-val PRODUCT_UNITS = listOf("PCS", "KG", "GM", "LTR", "ML", "PKT", "BOX", "DZN", "MTR")
+val PRODUCT_UNITS = listOf("PCS", "KG", "GM", "LTR", "ML", "PKT", "BOX", "DZN", "MTR", "PAGE", "JOB", "SET", "SERVICE")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -70,6 +70,7 @@ fun InventoryScreen(
     products: List<ProductEntity>,
     currencySymbol: String,
     isBengali: Boolean,
+    onLoadTarekServices: (() -> Unit)? = null,
     onBack: () -> Unit,
     onSaveProduct: (ProductFormData, ProductEntity?) -> Unit,
     onAdjustStock: (ProductEntity, Long, String, String) -> Unit
@@ -81,12 +82,12 @@ fun InventoryScreen(
     var showAddDialog by remember { mutableStateOf(false) }
     var stockAdjustProduct by remember { mutableStateOf<ProductEntity?>(null) }
 
-    val lowCount = remember(products) { products.count { it.stockQtyMilli <= it.minStockAlertMilli } }
+    val lowCount = remember(products) { products.count { it.categoryId != "SERVICE" && it.stockQtyMilli <= it.minStockAlertMilli } }
     val filtered by remember(products, search, onlyLowStock) {
         derivedStateOf {
             val q = search.trim().lowercase()
             products.filter { p ->
-                val okLow = !onlyLowStock || p.stockQtyMilli <= p.minStockAlertMilli
+                val okLow = !onlyLowStock || (p.categoryId != "SERVICE" && p.stockQtyMilli <= p.minStockAlertMilli)
                 val okSearch = q.isEmpty() || p.name.lowercase().contains(q) ||
                     p.barcode?.lowercase()?.contains(q) == true ||
                     p.productCode?.lowercase()?.contains(q) == true
@@ -143,6 +144,18 @@ fun InventoryScreen(
                     leadingIcon = { Icon(Icons.Outlined.WarningAmber, contentDescription = null, modifier = Modifier.size(16.dp)) }
                 )
             }
+            if (onLoadTarekServices != null) {
+                Spacer(Modifier.height(6.dp))
+                androidx.compose.material3.OutlinedButton(
+                    onClick = onLoadTarekServices,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("inventory_load_tarek_services_btn")
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isBengali) "TAREK COMPUTER BD ৮টি সেবা লোড করুন" else "Load 8 TAREK COMPUTER BD Services")
+                }
+            }
             Spacer(Modifier.height(8.dp))
             if (filtered.isEmpty()) {
                 EmptyStateView(
@@ -161,7 +174,8 @@ fun InventoryScreen(
                     modifier = Modifier.weight(1f)
                 ) {
                     items(filtered, key = { it.id }) { p ->
-                        val isLow = p.stockQtyMilli <= p.minStockAlertMilli
+                        val isService = p.categoryId == "SERVICE"
+                        val isLow = !isService && p.stockQtyMilli <= p.minStockAlertMilli
                         val stockStr = (p.stockQtyMilli / 1000.0).let { if (it % 1.0 == 0.0) it.toInt().toString() else "%.2f".format(it) }
                         Surface(
                             shape = MaterialTheme.shapes.medium,
@@ -173,19 +187,33 @@ fun InventoryScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(p.name, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold))
                                     Text(
-                                        text = "${if (isBengali) "ক্রয়" else "Buy"}: ${MoneyUtil.formatBdt(p.purchasePricePaisa, isBengali, currencySymbol)}  •  ${if (isBengali) "বিক্রয়" else "Sell"}: ${MoneyUtil.formatBdt(p.sellingPricePaisa, isBengali, currencySymbol)}",
+                                        text = if (isService) {
+                                            "${if (isBengali) "সেবা ফি" else "Fee"}: ${MoneyUtil.formatBdt(p.sellingPricePaisa, isBengali, currencySymbol)} / ${p.unit}"
+                                        } else {
+                                            "${if (isBengali) "ক্রয়" else "Buy"}: ${MoneyUtil.formatBdt(p.purchasePricePaisa, isBengali, currencySymbol)}  •  ${if (isBengali) "বিক্রয়" else "Sell"}: ${MoneyUtil.formatBdt(p.sellingPricePaisa, isBengali, currencySymbol)}"
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     Spacer(Modifier.height(4.dp))
-                                    StatusPill(
-                                        text = "${DateTimeUtil.localizeDigits(stockStr, isBengali)} ${p.unit}" + if (isLow) (if (isBengali) " • লো-স্টক" else " • LOW") else "",
-                                        containerColor = if (isLow) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer,
-                                        contentColor = if (isLow) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
+                                    if (isService) {
+                                        StatusPill(
+                                            text = if (isBengali) "সেবা • স্টক-মুক্ত" else "SERVICE • Unlimited",
+                                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                    } else {
+                                        StatusPill(
+                                            text = "${DateTimeUtil.localizeDigits(stockStr, isBengali)} ${p.unit}" + if (isLow) (if (isBengali) " • লো-স্টক" else " • LOW") else "",
+                                            containerColor = if (isLow) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer,
+                                            contentColor = if (isLow) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
                                 }
-                                IconButton(onClick = { stockAdjustProduct = p }, modifier = Modifier.testTag("adjust_stock_${p.id}")) {
-                                    Icon(Icons.Outlined.SwapVert, contentDescription = "Stock In/Out")
+                                if (!isService) {
+                                    IconButton(onClick = { stockAdjustProduct = p }, modifier = Modifier.testTag("adjust_stock_${p.id}")) {
+                                        Icon(Icons.Outlined.SwapVert, contentDescription = "Stock In/Out")
+                                    }
                                 }
                                 IconButton(onClick = { editingProduct = p; showAddDialog = true }) {
                                     Icon(Icons.Outlined.Edit, contentDescription = "Edit")
@@ -238,6 +266,7 @@ private fun ProductFormDialog(
     var stockText by remember { mutableStateOf(existing?.let { (it.stockQtyMilli / 1000.0).toString() } ?: "0") }
     var alertText by remember { mutableStateOf(existing?.let { (it.minStockAlertMilli / 1000.0).toString() } ?: "5") }
     var unit by remember { mutableStateOf(existing?.unit ?: "PCS") }
+    var isServiceItem by remember { mutableStateOf(existing?.categoryId == "SERVICE") }
     var err by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
@@ -260,6 +289,10 @@ private fun ProductFormDialog(
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = !isServiceItem, onClick = { isServiceItem = false }, label = { Text(if (isBengali) "স্টক পণ্য" else "Stock Product") })
+                    FilterChip(selected = isServiceItem, onClick = { isServiceItem = true; if (unit == "PCS") unit = "JOB" }, label = { Text(if (isBengali) "সেবা (Service)" else "Service") })
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text(if (isBengali) "কোড" else "Code") }, singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = barcode, onValueChange = { barcode = it }, label = { Text(if (isBengali) "বারকোড" else "Barcode") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
@@ -276,7 +309,8 @@ private fun ProductFormDialog(
                 val sell = MoneyUtil.parseTakaToPaisa(sellText) ?: 0L
                 val stock = ((stockText.toDoubleOrNull() ?: 0.0) * 1000.0).toLong()
                 val alert = ((alertText.toDoubleOrNull() ?: 5.0) * 1000.0).toLong()
-                onSave(ProductFormData(name, code, barcode, "", buy, sell, stock, unit, alert))
+                val cat = if (isServiceItem) "SERVICE" else (existing?.categoryId?.takeUnless { it == "SERVICE" } ?: "")
+                onSave(ProductFormData(name, code, barcode, cat, buy, sell, stock, unit, alert))
             }, modifier = Modifier.testTag("save_product_button")) { Text(if (isBengali) "সংরক্ষণ" else "Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(if (isBengali) "বাতিল" else "Cancel") } }

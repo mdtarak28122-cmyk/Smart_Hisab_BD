@@ -43,6 +43,9 @@ data class ShopFormData(
     val ownerPhotoPath: String? = null,
     val signaturePath: String? = null,
     val category: String = "GROCERY",
+    val customCategoryLabel: String? = null,
+    val receiptTemplate: String = "MODERN",
+    val termsAndConditions: String? = null,
     val footerMessage: String? = null,
     val businessDescription: String? = null
 )
@@ -92,6 +95,9 @@ class ShopRepository(
                     ownerPhotoPath = form.ownerPhotoPath?.takeIf { it.isNotBlank() },
                     signaturePath = form.signaturePath?.takeIf { it.isNotBlank() },
                     category = form.category,
+                    customCategoryLabel = form.customCategoryLabel?.trim()?.takeIf { it.isNotEmpty() },
+                    receiptTemplate = form.receiptTemplate.ifBlank { "MODERN" },
+                    termsAndConditions = form.termsAndConditions?.trim()?.takeIf { it.isNotEmpty() },
                     footerMessage = form.footerMessage?.trim()?.takeIf { it.isNotEmpty() },
                     businessDescription = form.businessDescription?.trim()?.takeIf { it.isNotEmpty() },
                     createdAt = now,
@@ -159,6 +165,9 @@ class ShopRepository(
                 ownerPhotoPath = form.ownerPhotoPath,
                 signaturePath = form.signaturePath,
                 category = form.category,
+                customCategoryLabel = form.customCategoryLabel?.trim()?.takeIf { it.isNotEmpty() },
+                receiptTemplate = if (existing.allowCustomReceipt) form.receiptTemplate.ifBlank { existing.receiptTemplate } else existing.receiptTemplate,
+                termsAndConditions = form.termsAndConditions?.trim()?.takeIf { it.isNotEmpty() },
                 footerMessage = form.footerMessage?.trim()?.takeIf { it.isNotEmpty() },
                 businessDescription = form.businessDescription?.trim()?.takeIf { it.isNotEmpty() },
                 updatedAt = now
@@ -180,6 +189,34 @@ class ShopRepository(
                 )
             }
             updated
+        }
+    }
+
+    suspend fun updateShopPermissions(
+        actorUserId: String,
+        shopId: String,
+        status: String,
+        allowCustomReceipt: Boolean,
+        maxProductsLimit: Int
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val now = DateTimeUtil.nowEpochMillis()
+            val safeLimit = maxProductsLimit.coerceIn(10, 100_000)
+            db.withTransaction {
+                shopDao.updateShopPermissions(shopId, status, allowCustomReceipt, safeLimit, now)
+                auditDao.insertAuditLog(
+                    AuditLogEntity(
+                        id = UUID.randomUUID().toString(),
+                        shopId = shopId,
+                        actorUserId = actorUserId,
+                        action = "SUPER_ADMIN_SHOP_POLICY",
+                        entityType = "SHOP",
+                        entityId = shopId,
+                        summary = "Access=$status, CustomReceipt=$allowCustomReceipt, MaxProducts=$safeLimit",
+                        createdAt = now
+                    )
+                )
+            }
         }
     }
 

@@ -87,14 +87,16 @@ class SalesRepository(
             require(items.isNotEmpty()) { "Add at least one item" }
             val subtotal = items.sumOf { it.lineTotalPaisa }
             val grandTotal = (subtotal - overallDiscountPaisa + chargesPaisa).coerceAtLeast(0L)
-            val paidTotal = payments.sumOf { it.amountPaisa }.coerceAtLeast(0L)
-            val due = (grandTotal - paidTotal).coerceAtLeast(0L)
+            val tenderedTotal = payments.sumOf { it.amountPaisa }.coerceAtLeast(0L)
+            val appliedPaidTotal = tenderedTotal.coerceAtMost(grandTotal)
+            val changeReturn = (tenderedTotal - grandTotal).coerceAtLeast(0L)
+            val due = (grandTotal - appliedPaidTotal).coerceAtLeast(0L)
             if (due > 0L) {
                 require(customer != null) { "Select a customer for due/credit sales" }
             }
             val paymentStatus = when {
                 due == 0L -> "PAID"
-                paidTotal > 0L -> "PARTIALLY_PAID"
+                appliedPaidTotal > 0L -> "PARTIALLY_PAID"
                 else -> "UNPAID"
             }
 
@@ -116,7 +118,7 @@ class SalesRepository(
                     discountPaisa = overallDiscountPaisa,
                     chargesPaisa = chargesPaisa,
                     grandTotalPaisa = grandTotal,
-                    paidPaisa = paidTotal,
+                    paidPaisa = appliedPaidTotal,
                     duePaisa = due,
                     paymentStatus = paymentStatus,
                     status = "ACTIVE",
@@ -144,10 +146,12 @@ class SalesRepository(
                 }
                 salesDao.insertSaleItems(itemEntities)
 
-                // Inventory deduction when enabled & linked to saved product
+                // Inventory deduction when enabled & linked to saved physical product (skip SERVICE items)
                 if (shop.inventoryEnabled) {
                     items.forEach { d ->
                         val pid = d.productId ?: return@forEach
+                        val prod = productDao.getById(shop.shopId, pid)
+                        if (prod != null && prod.categoryId == "SERVICE") return@forEach
                         productDao.adjustStock(shop.shopId, pid, -d.qtyMilli, now)
                         productDao.insertMovement(
                             InventoryMovementEntity(
@@ -164,9 +168,12 @@ class SalesRepository(
                     }
                 }
 
-                // Multi-payment splits + account credits
+                // Multi-payment splits + account credits (applied amount only, net of change returned)
                 val paymentJsonArray = JSONArray()
+                var remainingToApply = grandTotal
                 payments.filter { it.amountPaisa > 0L }.forEach { split ->
+                    val netApplied = split.amountPaisa.coerceAtMost(remainingToApply).coerceAtLeast(0L)
+                    remainingToApply -= netApplied
                     val acctType = when (split.method) {
                         "CARD" -> "BANK"
                         "OTHER" -> "CASH"
@@ -174,35 +181,37 @@ class SalesRepository(
                     }
                     val account = financeDao.getFirstAccountByType(shop.shopId, acctType)
                         ?: financeDao.getFirstAccountByType(shop.shopId, "CASH")
-                    salesDao.insertPayment(
-                        PaymentEntity(
-                            id = UUID.randomUUID().toString(),
-                            shopId = shop.shopId,
-                            customerId = customer?.id,
-                            saleId = saleId,
-                            accountId = account?.id,
-                            amountPaisa = split.amountPaisa,
-                            method = split.method,
-                            paymentType = "SALE",
-                            note = receiptNumber,
-                            createdAt = now
-                        )
-                    )
-                    if (account != null) {
-                        val newBal = account.balancePaisa + split.amountPaisa
-                        accountDao.updateBalance(shop.shopId, account.id, newBal, now)
-                        accountDao.insertAccountTransaction(
-                            AccountTransactionEntity(
+                    if (netApplied > 0L) {
+                        salesDao.insertPayment(
+                            PaymentEntity(
                                 id = UUID.randomUUID().toString(),
                                 shopId = shop.shopId,
-                                accountId = account.id,
-                                txnType = "SALE",
-                                amountPaisa = split.amountPaisa,
-                                balanceAfterPaisa = newBal,
+                                customerId = customer?.id,
+                                saleId = saleId,
+                                accountId = account?.id,
+                                amountPaisa = netApplied,
+                                method = split.method,
+                                paymentType = "SALE",
                                 note = receiptNumber,
                                 createdAt = now
                             )
                         )
+                        if (account != null) {
+                            val newBal = account.balancePaisa + netApplied
+                            accountDao.updateBalance(shop.shopId, account.id, newBal, now)
+                            accountDao.insertAccountTransaction(
+                                AccountTransactionEntity(
+                                    id = UUID.randomUUID().toString(),
+                                    shopId = shop.shopId,
+                                    accountId = account.id,
+                                    txnType = "SALE",
+                                    amountPaisa = netApplied,
+                                    balanceAfterPaisa = newBal,
+                                    note = receiptNumber,
+                                    createdAt = now
+                                )
+                            )
+                        }
                     }
                     paymentJsonArray.put(JSONObject().apply {
                         put("method", split.method)
@@ -216,7 +225,7 @@ class SalesRepository(
                         shopId = shop.shopId,
                         customerId = customer.id,
                         purchaseDelta = grandTotal,
-                        paidDelta = paidTotal,
+                        paidDelta = appliedPaidTotal,
                         dueDelta = due,
                         txnDelta = 1,
                         lastTxnAt = now,
@@ -251,9 +260,12 @@ class SalesRepository(
                     put("discountPaisa", overallDiscountPaisa)
                     put("chargesPaisa", chargesPaisa)
                     put("grandTotalPaisa", grandTotal)
-                    put("paidPaisa", paidTotal)
+                    put("tenderedPaisa", tenderedTotal)
+                    put("paidPaisa", appliedPaidTotal)
+                    put("changeReturnPaisa", changeReturn)
                     put("duePaisa", due)
                     put("paymentStatus", paymentStatus)
+                    put("notes", notes.trim())
                     put("payments", paymentJsonArray)
                     put("items", JSONArray().apply {
                         itemEntities.forEach { itEntity ->
@@ -263,6 +275,7 @@ class SalesRepository(
                                 put("unit", itEntity.unit)
                                 put("unitPricePaisa", itEntity.unitPricePaisa)
                                 put("totalPaisa", itEntity.totalPaisa)
+                                put("description", itEntity.description ?: "")
                             })
                         }
                     })
@@ -563,8 +576,13 @@ class SalesRepository(
         put("logoPath", shop.logoPath ?: "")
         put("ownerName", shop.ownerName ?: "")
         put("primaryPhone", shop.primaryPhone ?: "")
+        put("altPhone", shop.altPhone ?: "")
         put("address", shop.address ?: "")
         put("email", shop.email ?: "")
+        put("category", shop.category)
+        put("customCategoryLabel", shop.customCategoryLabel ?: "")
+        put("receiptTemplate", shop.receiptTemplate)
+        put("termsAndConditions", shop.termsAndConditions ?: "")
         put("footerMessage", shop.footerMessage ?: "Thank you, please visit again!")
         put("currencySymbol", shop.currencySymbol)
     }.toString()
